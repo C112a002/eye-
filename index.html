@@ -968,16 +968,14 @@ const CONFIG = {
 
   /* ---------- 監視器 CCTV 資料 ----------
      provider 可改為：
-       'TDX'    → 交通部 TDX 運輸資料流通服務（需 Client ID / Secret）
+       'TDX'    → 交通部 TDX（由 Pages Function 伺服器端認證）
        'CUSTOM' → 你自建的攝影機清單 API
      未設定時使用下方靜態清單（畫面顯示 NO SIGNAL 佔位）
   ---------------------------------------- */
   cctv: {
-    provider: 'STATIC',                    // 'STATIC' | 'TDX' | 'CUSTOM'
+    provider: 'TDX',                       // 'TDX' | 'STATIC' | 'CUSTOM'
     tdx: {
-      clientId: 'YOUR_TDX_CLIENT_ID',      // ← 之後填入
-      clientSecret: 'YOUR_TDX_CLIENT_SECRET',
-      url: 'https://tdx.transportdata.tw/api/basic/v2/Road/Traffic/CCTV/Freeway?$format=JSON'
+      url: '/api/cctv'                     // Pages Function 使用伺服器端 TDX 憑證
     },
     customApi: 'YOUR_CCTV_API_URL',        // ← 之後填入（回傳 JSON 陣列）
 
@@ -1600,24 +1598,18 @@ $('cctvClose').onclick = () => {
 };
 
 /* ------------------------------------------------------------
-   【待串接】TDX / 自訂 CCTV 清單 API
-   啟用方式：CONFIG.cctv.provider 改為 'TDX' 或 'CUSTOM'
+   TDX CCTV 清單經 Cloudflare Pages Function 代理；憑證不進入瀏覽器。
    ------------------------------------------------------------ */
 async function fetchLiveCameras(){
   try{
     let list = [];
     if (CONFIG.cctv.provider === 'TDX'){
-      const res = await fetch(CONFIG.cctv.tdx.url);   // 需帶 OAuth2 標頭
-      const data = await res.json();
-      list = data.map((c, i) => ({
-        id: 'TDX-' + (c.CCTVID || i),
-        name: c.CCTCID || c.LocationName || 'CCTV',
-        lat: c.PositionLat, lng: c.PositionLon,
-        area: c.RoadName || c.LocationName || '',
-        stream: c.VideoStreamURL || ''
-      }));
+      const res = await fetch(CONFIG.cctv.tdx.url, { cache:'no-store' });
+      if (!res.ok) throw new Error('TDX proxy HTTP ' + res.status);
+      list = await res.json();                // Function 回傳已正規化的攝影機清單
     } else if (CONFIG.cctv.provider === 'CUSTOM'){
       const res = await fetch(CONFIG.cctv.customApi);
+      if (!res.ok) throw new Error('Custom CCTV API HTTP ' + res.status);
       list = await res.json();
     }
     if (list.length){

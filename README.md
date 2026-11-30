@@ -18,7 +18,9 @@
 2. `/api/config` Pages Function 從環境變數讀取 Key；前端原始碼不包含 Key。
 3. Google Maps JavaScript API Key 必須傳到瀏覽器，請在 Google Cloud Console 限制 HTTP referrer 為你的網站網域。
 4. 需要真實航班時，把 `CONFIG.aircraft.provider` 改為 `OPENSKY` 或 `ADSBX` 並填入金鑰。
-5. 需要真實監視器時，把 `CONFIG.cctv.provider` 改為 `TDX` 或 `CUSTOM` 並填入金鑰。
+5. TDX 憑證以 Cloudflare Pages Production Secrets `TDX_CLIENT_ID` 和 `TDX_CLIENT_SECRET` 儲存。
+6. `/api/cctv` Pages Function 以 OAuth 2.0 Client Credentials 取得 TDX CCTV 資料；前端不接觸憑證或 Access Token。
+7. 自訂監視器清單可將 `CONFIG.cctv.provider` 改為 `CUSTOM` 並設定 API URL。
 
 ## 技術
 
