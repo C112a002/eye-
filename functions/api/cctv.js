@@ -29,7 +29,8 @@ async function getToken(env) {
   const response = await fetch(TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: form
+    body: form,
+    signal: AbortSignal.timeout(15_000)
   });
   if (!response.ok) throw new Error(`token_http_${response.status}`);
   const payload = await response.json();
@@ -39,19 +40,40 @@ async function getToken(env) {
   return tokenCache.value;
 }
 
-export async function onRequestGet({ env }) {
+export async function onRequestGet({ request, env, waitUntil }) {
+  const freshKey = new Request(new URL("/api/cctv", request.url), { method: "GET" });
+  const staleKey = new Request(new URL("/api/cctv?__solov_stale=1", request.url), { method: "GET" });
+  let edgeCache = null;
+  let staleCameras = null;
+  try {
+    edgeCache = caches.default;
+    const fresh = await edgeCache.match(freshKey);
+    if (fresh) return fresh;
+    const stale = await edgeCache.match(staleKey);
+    if (stale) {
+      const payload = await stale.json();
+      if (Array.isArray(payload) && payload.length) staleCameras = payload;
+    }
+  } catch (_) { /* Continue to TDX if the edge cache is unavailable. */ }
+
   if (!env.TDX_CLIENT_ID || !env.TDX_CLIENT_SECRET) {
-    return json({ error: "TDX credentials are not configured" }, 503);
+    return staleCameras
+      ? json(staleCameras, 200, { "Cache-Control": "no-store", "X-Solov-CCTV": "stale" })
+      : json({ error: "TDX credentials are not configured" }, 503);
   }
 
   if (cameraCache.value && cameraCache.expiresAt > Date.now()) {
-    return json(cameraCache.value);
+    return json(cameraCache.value, 200, {
+      "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300",
+      "X-Solov-CCTV": "fresh"
+    });
   }
 
   try {
     const token = await getToken(env);
     const response = await fetch(CCTV_URL, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(20_000)
     });
     if (!response.ok) throw new Error(`cctv_http_${response.status}`);
     const payload = await response.json();
@@ -77,11 +99,28 @@ export async function onRequestGet({ env }) {
       .filter(Boolean);
 
     cameraCache = { value: cameras, expiresAt: Date.now() + 60_000 };
-    return json(cameras, 200, {
-      "Cache-Control": "public, max-age=30, s-maxage=60, stale-while-revalidate=30"
+    const freshResponse = json(cameras, 200, {
+      "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300, stale-if-error=86400",
+      "X-Solov-CCTV": "fresh"
     });
+    if (edgeCache) {
+      try {
+        const writes = Promise.all([
+          edgeCache.put(freshKey, freshResponse.clone()),
+          edgeCache.put(staleKey, json(cameras, 200, {
+            "Cache-Control": "public, max-age=604800",
+            "X-Solov-CCTV": "stale"
+          }))
+        ]);
+        if (waitUntil) waitUntil(writes.catch(() => {}));
+        else writes.catch(() => {});
+      } catch (_) { /* Cache writes are best effort; never fail the live response. */ }
+    }
+    return freshResponse;
   } catch (error) {
     // Keep upstream response details and credentials out of public responses/logs.
-    return json({ error: "TDX CCTV service unavailable" }, 502);
+    return staleCameras
+      ? json(staleCameras, 200, { "Cache-Control": "no-store", "X-Solov-CCTV": "stale" })
+      : json({ error: "TDX CCTV service unavailable" }, 502);
   }
 }

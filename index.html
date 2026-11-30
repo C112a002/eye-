@@ -1498,6 +1498,12 @@ async function fetchLiveAircraft(){
 /* ============================================================
    監視器節點（CCTV）
    ============================================================ */
+function escapeHtml(value){
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  })[ch]);
+}
+
 function renderCameras(){
   const cams = CONFIG.cctv.cameras;
   $('camCount').textContent = cams.length;
@@ -1506,13 +1512,13 @@ function renderCameras(){
   // 左側清單
   const box = $('cameraList');
   box.innerHTML = cams.map(c => `
-    <div class="item" data-cam="${c.id}">
+    <div class="item" data-cam="${escapeHtml(c.id)}">
       <div class="top-line">
-        <span class="code">${c.name}</span>
-        <span class="type">${c.id}</span>
+        <span class="code">${escapeHtml(c.name)}</span>
+        <span class="type">${escapeHtml(c.id)}</span>
       </div>
       <div class="sub">
-        <span class="hi">${c.area}</span>
+        <span class="hi">${escapeHtml(c.area)}</span>
         <span>${c.stream ? 'LIVE' : 'NO SIGNAL'}</span>
       </div>
     </div>
@@ -1573,7 +1579,7 @@ function openCctv(cam){
   if (cam.stream){
     $('cctvNoSignal').style.display = 'none';
     // 依串流類型建立對應元素：.m3u8 → HLS，圖片 → img
-    if (cam.stream.match(/\.(jpg|jpeg|png)$/i)){
+    if (cam.stream.match(/\.(jpg|jpeg|png)(\?|$)/i) || /mjpg|mjpeg/i.test(cam.stream)){
       const img = document.createElement('img');
       img.src = cam.stream;
       img.alt = cam.name;
@@ -1600,26 +1606,59 @@ $('cctvClose').onclick = () => {
 /* ------------------------------------------------------------
    TDX CCTV 清單經 Cloudflare Pages Function 代理；憑證不進入瀏覽器。
    ------------------------------------------------------------ */
+const CCTV_CACHE_KEY = 'solov-tdx-cameras-v1';
+
+function saveCameraCache(cameras){
+  try { localStorage.setItem(CCTV_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), cameras })); }
+  catch (_) { /* 私密瀏覽或儲存空間不足時，僅停用本機備援 */ }
+}
+
+function readCameraCache(){
+  try {
+    const saved = JSON.parse(localStorage.getItem(CCTV_CACHE_KEY) || 'null');
+    if (!saved || !Number.isFinite(Number(saved.savedAt)) || Date.now() - Number(saved.savedAt) > 7 * 86400000 || !Array.isArray(saved.cameras)) return null;
+    const cameras = saved.cameras.map(c => {
+      const lat = Number(c?.lat), lng = Number(c?.lng);
+      if (!c || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+      const stream = typeof c.stream === 'string' && /^https?:\/\//i.test(c.stream) ? c.stream.slice(0, 2048) : '';
+      return { id: String(c.id || '').slice(0, 128), name: String(c.name || '').slice(0, 200), lat, lng,
+        area: String(c.area || '').slice(0, 200), stream };
+    }).filter(c => c && c.id && c.name);
+    return cameras.length ? cameras : null;
+  } catch (_) { return null; }
+}
+
 async function fetchLiveCameras(){
   try{
     let list = [];
+    let freshness = 'fresh';
     if (CONFIG.cctv.provider === 'TDX'){
-      const res = await fetch(CONFIG.cctv.tdx.url, { cache:'no-store' });
+      const res = await fetch(CONFIG.cctv.tdx.url, { cache:'default', signal:AbortSignal.timeout(25000) });
       if (!res.ok) throw new Error('TDX proxy HTTP ' + res.status);
+      freshness = res.headers.get('X-Solov-CCTV') || 'fresh';
       list = await res.json();                // Function 回傳已正規化的攝影機清單
     } else if (CONFIG.cctv.provider === 'CUSTOM'){
       const res = await fetch(CONFIG.cctv.customApi);
       if (!res.ok) throw new Error('Custom CCTV API HTTP ' + res.status);
       list = await res.json();
     }
-    if (list.length){
-      CONFIG.cctv.cameras = list;
-      renderCameras();
-      addLog(`監視器清單更新：${list.length} 台`, 'ok');
-    }
+    if (!Array.isArray(list) || !list.length) throw new Error('Empty CCTV list');
+    CONFIG.cctv.cameras = list;
+    if (CONFIG.cctv.provider === 'TDX' && freshness !== 'stale') saveCameraCache(list);
+    renderCameras();
+    addLog(freshness === 'stale'
+      ? `TDX 暫無回應，顯示 Edge 快取：${list.length} 台`
+      : `監視器清單更新：${list.length} 台`, freshness === 'stale' ? 'warn' : 'ok');
   } catch (err){
     console.error(err);
-    addLog('監視器清單取得失敗', 'err');
+    const cached = CONFIG.cctv.provider === 'TDX' ? readCameraCache() : null;
+    if (cached){
+      CONFIG.cctv.cameras = cached;
+      renderCameras();
+      addLog(`TDX 暫時無回應，使用最近成功快取：${cached.length} 台`, 'warn');
+    } else {
+      addLog('監視器清單取得失敗，顯示示範節點', 'err');
+    }
   }
 }
 
