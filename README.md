@@ -2,6 +2,7 @@
 
 以 Google Maps JavaScript API 打造的深色軍事科技風「天眼」介面，預設顯示全台灣衛星影像，
 可追蹤空域飛機並檢視各地監視器節點。
+https://solov-sky-eye.pages.dev/
 
 ## 功能
 
