@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#04070a">
 <title>SOLOV 天眼系統 | Solov Sky Eye System</title>
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
@@ -62,7 +62,7 @@
     <span id="clockDate">----/--/--</span>
   </div>
 
-  <button class="panel-toggle" id="panelToggle">面板</button>
+  <button class="panel-toggle" id="panelToggle" type="button" aria-controls="sidepanel" aria-expanded="false">開啟面板</button>
 </header>
 
 <!-- ============================================================
@@ -71,7 +71,9 @@
 <div id="main">
 
   <!-- ---------- 左側資訊面板 ---------- -->
-  <aside id="sidepanel">
+  <aside id="sidepanel" aria-label="系統資訊面板">
+    <button class="sheet-handle" id="sheetHandle" type="button" aria-controls="sidepanel" aria-expanded="false" aria-label="展開資訊面板"><span></span></button>
+    <div class="sheet-content" id="sheetContent" inert>
 
     <!-- 系統概況 -->
     <section class="card">
@@ -105,8 +107,15 @@
 
     <!-- 監視節點 -->
     <section class="card">
-      <h2>監視節點 <span class="tag" id="camTag">CCTV</span></h2>
+      <h2>監視節點 <span class="camera-tools"><button id="refreshCameras" class="mini-action" type="button" title="重新載入監視器清單" aria-label="重新載入監視器清單">↻</button><span class="tag" id="camTag">CCTV</span></span></h2>
+      <div class="camera-searchbar">
+        <label class="sr-only" for="cameraSearch">搜尋監視器名稱、編號或地區</label>
+        <input id="cameraSearch" type="search" placeholder="搜尋名稱、編號或地區…" autocomplete="off" enterkeyhint="search">
+        <button id="favoritesToggle" class="mini-action favorite-filter" type="button" aria-pressed="false" title="只顯示收藏的監視器">☆ <span>收藏</span></button>
+      </div>
+      <div id="cameraResults" class="camera-results" aria-live="polite"></div>
       <div class="list" id="cameraList"></div>
+      <button id="cameraLoadMore" class="list-more" type="button" hidden>載入更多監視器</button>
     </section>
 
     <!-- 系統日誌 -->
@@ -114,6 +123,7 @@
       <h2>系統日誌 <span class="tag">LOG</span></h2>
       <div class="log" id="logBox"></div>
     </section>
+    </div>
   </aside>
 
   <!-- ---------- 地圖 ---------- -->
@@ -146,11 +156,15 @@
     <div class="hud-label"><i class="dot"></i>LIVE // SATELLITE VIEW</div>
 
     <!-- 地圖控制鈕 -->
-    <div class="mapbtns">
-      <button id="zoomIn"  title="放大">＋</button>
-      <button id="zoomOut" title="縮小">－</button>
-      <button id="btnSat" class="txt active" title="衛星圖">衛星</button>
-      <button id="btnHyb" class="txt" title="混合圖">混合</button>
+    <div class="mapbtns" aria-label="地圖操作">
+      <button id="zoomIn" type="button" title="放大" aria-label="放大地圖">＋</button>
+      <button id="zoomOut" type="button" title="縮小" aria-label="縮小地圖">－</button>
+      <button id="btnSat" class="txt active" type="button" title="衛星圖" aria-label="切換衛星圖模式">衛星</button>
+      <button id="btnHyb" class="txt" type="button" title="混合圖" aria-label="切換混合圖模式">混合</button>
+      <span class="mapbtn-divider" aria-hidden="true"></span>
+      <button id="homeMap" class="map-action" type="button" title="回到台灣全景" aria-label="回到台灣全景">⌂</button>
+      <button id="locateMe" class="map-action" type="button" title="定位我的位置" aria-label="定位我的位置">◎</button>
+      <button id="toggleFullscreen" class="map-action" type="button" title="切換全螢幕地圖" aria-label="切換全螢幕地圖" aria-pressed="false">⛶</button>
     </div>
 
     <!-- 雷達裝飾 -->
@@ -169,11 +183,11 @@
     <div id="cctv">
       <div class="head">
         <span class="t" id="cctvTitle">CCTV // —</span>
-        <button class="x" id="cctvClose" title="關閉">×</button>
+        <button class="x" id="cctvClose" type="button" title="關閉" aria-label="關閉監視器視窗">×</button>
       </div>
       <div class="screen">
         <!-- 有串流時，JS 會把 <video>/<img> 插入此處 -->
-        <div class="nosignal" id="cctvNoSignal">
+        <div class="nosignal" id="cctvNoSignal" role="status" aria-live="polite">
           <span class="big">NO SIGNAL</span>
           <span class="small">串流尚未串接 · 等待 API</span>
         </div>

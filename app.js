@@ -87,7 +87,17 @@ let aircraftMarkers = new Map(); // id → Marker
 let cameraMarkers = new Map();  // 僅保存當前視窗內的 CCTV Marker
 const CAMERA_MARKER_MIN_ZOOM = 10;
 const MAX_VISIBLE_CAMERA_MARKERS = 250;
+const CAMERA_LIST_PAGE_SIZE = 80;
+const CAMERA_FAVORITES_KEY = 'solov-camera-favorites-v1';
+let cameraListLimit = CAMERA_LIST_PAGE_SIZE;
+let cameraSearchQuery = '';
+let showFavoriteCamerasOnly = false;
+let favoriteCameraIds = readCameraFavorites();
+let userLocationMarker = null;
+let cameraRefreshInProgress = false;
+let fallbackFullscreen = false;
 let selectedAircraftId = null;
+let selectedCameraId = null;
 let tickCount = 0;
 
 const $ = (id) => document.getElementById(id);
@@ -168,7 +178,13 @@ function addLog(msg, type = ''){
   const box = $('logBox');
   const t = new Date().toLocaleTimeString('zh-TW', { hour12:false, timeZone:'Asia/Taipei' });
   const line = document.createElement('div');
-  line.innerHTML = `<span class="log-time">[${t}]</span> <span class="${type}">${msg}</span>`;
+  const time = document.createElement('span');
+  time.className = 'log-time';
+  time.textContent = `[${t}] `;
+  const message = document.createElement('span');
+  if (type) message.className = type;
+  message.textContent = msg;
+  line.append(time, message);
   box.prepend(line);
   while (box.children.length > 7) box.removeChild(box.lastChild);
 }
@@ -286,6 +302,15 @@ function initMap(){
     $('modeStatus').textContent = '混合 HYBRID';
     addLog('圖層切換：混合影像');
   };
+  $('homeMap').onclick = () => {
+    map.panTo(CONFIG.map.center);
+    map.setZoom(CONFIG.map.zoom);
+    addLog('視角已重設：台灣全景', 'ok');
+  };
+  $('locateMe').onclick = locateUser;
+  $('toggleFullscreen').onclick = toggleMapFullscreen;
+  document.addEventListener('fullscreenchange', syncFullscreenButton);
+  window.addEventListener('resize', () => google.maps.event.trigger(map, 'resize'));
 
   setConnection('ONLINE', 'green');
   addLog('衛星圖層初始化完成', 'ok');
@@ -493,6 +518,7 @@ function renderAircraftList(){
       selectedAircraftId = a.id;
       renderAircraftList();
       if (map){
+        if (window.matchMedia('(max-width: 900px)').matches) setPanelOpen(false);
         map.panTo({ lat: a.lat, lng: a.lng });
         if (map.getZoom() < 9) map.setZoom(9);
         openAircraftInfo(a);
@@ -587,14 +613,29 @@ function renderCameras(){
   const cams = CONFIG.cctv.cameras;
   $('camCount').textContent = cams.length;
   $('camTag').textContent = 'CCTV · ' + cams.length;
+  cameraListLimit = CAMERA_LIST_PAGE_SIZE;
+  renderCameraList();
+  // 地圖未就緒時使用模擬節點；地圖就緒後依縮放和視窗範圍載入標記。
+  if (!map){ updateSimCameras(); return; }
+  updateCameraMarkers();
+}
 
-  // 左側清單
+/** 搜尋、收藏篩選與分批呈現大型攝影機清單。 */
+function renderCameraList(){
+  const cams = CONFIG.cctv.cameras;
   const box = $('cameraList');
-  box.innerHTML = cams.map(c => `
-    <div class="item" data-cam="${escapeHtml(c.id)}">
+  const query = cameraSearchQuery.trim().toLocaleLowerCase('zh-Hant');
+  const matches = cams.filter(camera => {
+    if (showFavoriteCamerasOnly && !favoriteCameraIds.has(camera.id)) return false;
+    if (!query) return true;
+    return `${camera.id} ${camera.name} ${camera.area}`.toLocaleLowerCase('zh-Hant').includes(query);
+  });
+  const visible = matches.slice(0, cameraListLimit);
+  box.innerHTML = visible.map(c => `
+    <div class="item camera-item ${c.id === selectedCameraId ? 'active' : ''}" data-cam="${escapeHtml(c.id)}">
       <div class="top-line">
-        <span class="code">${escapeHtml(c.name)}</span>
-        <span class="type">${escapeHtml(c.id)}</span>
+        <button class="camera-select" type="button" aria-label="開啟監視器：${escapeHtml(c.name)}"><span class="code">${escapeHtml(c.name)}</span><span class="type">${escapeHtml(c.id)}</span></button>
+        <button class="camera-star ${favoriteCameraIds.has(c.id) ? 'is-favorite' : ''}" type="button" data-favorite="${escapeHtml(c.id)}" aria-label="${favoriteCameraIds.has(c.id) ? '取消收藏' : '收藏'} ${escapeHtml(c.name)}" aria-pressed="${favoriteCameraIds.has(c.id)}">${favoriteCameraIds.has(c.id) ? '★' : '☆'}</button>
       </div>
       <div class="sub">
         <span class="hi">${escapeHtml(c.area)}</span>
@@ -602,14 +643,44 @@ function renderCameras(){
       </div>
     </div>
   `).join('');
-
+  $('cameraResults').textContent = matches.length
+    ? `顯示 ${visible.length} / ${matches.length} 台 · 已載入 ${cams.length} 台`
+    : (cams.length ? '沒有符合條件的監視器' : '目前沒有可用監視器');
+  const loadMore = $('cameraLoadMore');
+  loadMore.hidden = visible.length >= matches.length;
+  loadMore.textContent = `載入更多（${Math.min(CAMERA_LIST_PAGE_SIZE, matches.length - visible.length)} 台）`;
   box.querySelectorAll('[data-cam]').forEach(el => {
-    el.onclick = () => selectCamera(el.dataset.cam);
+    el.onclick = event => {
+      if (event.target.closest('[data-favorite]')) return;
+      selectCamera(el.dataset.cam);
+    };
   });
+  box.querySelectorAll('[data-favorite]').forEach(button => {
+    button.onclick = event => {
+      event.stopPropagation();
+      toggleCameraFavorite(button.dataset.favorite);
+    };
+  });
+}
 
-  // 地圖未就緒時使用模擬節點；地圖就緒後依縮放和視窗範圍載入標記。
-  if (!map){ updateSimCameras(); return; }   // 地圖未就緒時改畫在模擬圖層
-  updateCameraMarkers();
+function readCameraFavorites(){
+  try {
+    const stored = JSON.parse(localStorage.getItem(CAMERA_FAVORITES_KEY) || '[]');
+    return new Set(Array.isArray(stored) ? stored.filter(id => typeof id === 'string') : []);
+  } catch (_) { return new Set(); }
+}
+
+function toggleCameraFavorite(id){
+  const restoreFavoriteFocus = document.activeElement?.dataset?.favorite === id;
+  if (favoriteCameraIds.has(id)) favoriteCameraIds.delete(id);
+  else favoriteCameraIds.add(id);
+  try { localStorage.setItem(CAMERA_FAVORITES_KEY, JSON.stringify([...favoriteCameraIds])); }
+  catch (_) { addLog('瀏覽器無法儲存收藏，稍後仍可使用本次收藏', 'warn'); }
+  renderCameraList();
+  if (restoreFavoriteFocus){
+    const replacement = [...$('cameraList').querySelectorAll('[data-favorite]')].find(button => button.dataset.favorite === id);
+    (replacement || $('favoritesToggle')).focus();
+  }
 }
 
 /** 僅在放大至區域層級後，建立可視地圖範圍內的 CCTV 標記。 */
@@ -679,16 +750,15 @@ function updateCameraMarkers(){
 function selectCamera(id){
   const cam = CONFIG.cctv.cameras.find(c => c.id === id);
   if (!cam) return;
-
+  selectedCameraId = id;
   document.querySelectorAll('#cameraList .item').forEach(el => {
     el.classList.toggle('active', el.dataset.cam === id);
   });
-
   if (map){
     map.panTo({ lat: cam.lat, lng: cam.lng });
     if (map.getZoom() < 11) map.setZoom(11);
   }
-
+  if (window.matchMedia('(max-width: 900px)').matches) setPanelOpen(false);
   openCctv(cam);
 }
 
@@ -699,37 +769,78 @@ function openCctv(cam){
   $('cctvCoord').textContent = `${cam.lat.toFixed(4)}, ${cam.lng.toFixed(4)}`;
   $('cctvSource').textContent = CONFIG.cctv.provider === 'STATIC' ? '待串接' : CONFIG.cctv.provider;
   $('cctv').classList.add('show');
+  document.body.classList.add('camera-open');
+  if (window.matchMedia('(max-width: 900px)').matches) $('cctvClose').focus();
+  const isCurrentCamera = () => selectedCameraId === cam.id && $('cctv').classList.contains('show');
 
   const screen = document.querySelector('#cctv .screen');
-  // 清除舊的影像元素
-  screen.querySelectorAll('video, img').forEach(el => el.remove());
-  $('cctvNoSignal').style.display = 'flex';
+  // 切換攝影機時停止前一個串流，避免背景繼續消耗流量。
+  stopCctvStream();
+  setCctvStatus('正在連線…', true);
 
   if (cam.stream){
-    $('cctvNoSignal').style.display = 'none';
-    // 依串流類型建立對應元素：.m3u8 → HLS，圖片 → img
-    if (cam.stream.match(/\.(jpg|jpeg|png)(\?|$)/i) || /mjpg|mjpeg/i.test(cam.stream)){
+    const isImage = cam.stream.match(/\.(jpg|jpeg|png|gif|webp)(\?|$)/i) || /mjpg|mjpeg/i.test(cam.stream);
+    const isHls = /\.m3u8(\?|$)/i.test(cam.stream);
+    if (isImage){
       const img = document.createElement('img');
       img.src = cam.stream;
       img.alt = cam.name;
+      img.onload = () => { if (!isCurrentCamera()) return; $('cctvNoSignal').style.display = 'none'; addLog(`監視器影像已載入：${cam.name}`, 'ok'); };
+      img.onerror = () => { if (isCurrentCamera()) setCctvStatus('影像載入失敗或來源無法連線', false); };
       screen.prepend(img);
     } else {
       const video = document.createElement('video');
-      video.src = cam.stream;
       video.autoplay = true;
       video.muted = true;
       video.playsInline = true;
+      video.addEventListener('loadeddata', () => { if (!isCurrentCamera()) return; $('cctvNoSignal').style.display = 'none'; addLog(`監視器串流已載入：${cam.name}`, 'ok'); }, { once:true });
+      video.addEventListener('error', () => { if (isCurrentCamera()) setCctvStatus('影片載入失敗，請檢查串流網址或格式', false); }, { once:true });
+      if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')){
+        setCctvStatus('此瀏覽器不支援原生 HLS 播放（.m3u8）', false);
+        return;
+      }
+      video.src = cam.stream;
       screen.prepend(video);
+      video.play().catch(() => { if (isCurrentCamera()) setCctvStatus('播放被瀏覽器阻擋，請點選播放或檢查串流', false); });
     }
-    addLog(`監視器連線：${cam.name}`, 'ok');
   } else {
+    setCctvStatus('串流尚未串接 · 等待 API', false);
     addLog(`監視器 ${cam.id} 尚未提供串流`, 'warn');
   }
 }
 
-$('cctvClose').onclick = () => {
+function setCctvStatus(message, loading){
+  const status = $('cctvNoSignal');
+  status.querySelector('.big').textContent = loading ? 'CONNECTING' : 'NO SIGNAL';
+  status.querySelector('.small').textContent = message;
+  status.style.display = 'flex';
+}
+
+function stopCctvStream(){
+  document.querySelectorAll('#cctv .screen video').forEach(video => {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    video.remove();
+  });
+  document.querySelectorAll('#cctv .screen img').forEach(image => image.remove());
+}
+
+function closeCctv(){
+  const restoreFocus = $('cctv').contains(document.activeElement);
   $('cctv').classList.remove('show');
+  document.body.classList.remove('camera-open');
+  stopCctvStream();
+  selectedCameraId = null;
   document.querySelectorAll('#cameraList .item').forEach(el => el.classList.remove('active'));
+  if (restoreFocus){
+    const target = window.matchMedia('(max-width: 900px)').matches ? $('panelToggle') : $('homeMap');
+    target.focus({ preventScroll:true });
+  }
+}
+
+$('cctvClose').onclick = () => {
+  closeCctv();
 };
 
 /* ------------------------------------------------------------
@@ -757,22 +868,45 @@ function readCameraCache(){
   } catch (_) { return null; }
 }
 
-async function fetchLiveCameras(){
+function normalizeCameraList(records){
+  if (!Array.isArray(records)) return [];
+  return records.slice(0, 20000).map((camera, index) => {
+    if (!camera || typeof camera !== 'object') return null;
+    const lat = Number(camera.lat), lng = Number(camera.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    const id = String(camera.id || `CAM-${index + 1}`).trim().slice(0, 128);
+    const name = String(camera.name || id).trim().slice(0, 200);
+    const area = String(camera.area || '').trim().slice(0, 200);
+    let stream = '';
+    try {
+      const candidate = new URL(String(camera.stream || ''));
+      if (candidate.protocol === 'https:' || candidate.protocol === 'http:') stream = candidate.href.slice(0, 2048);
+    } catch (_) {}
+    return id && name ? { id, name, lat, lng, area, stream } : null;
+  }).filter(Boolean);
+}
+
+async function fetchLiveCameras(forceRefresh = false){
   try{
     let list = [];
     let freshness = 'fresh';
     if (CONFIG.cctv.provider === 'TDX'){
-      const res = await fetch(CONFIG.cctv.tdx.url, { cache:'default', signal:AbortSignal.timeout(25000) });
+      const baseUrl = CONFIG.cctv.tdx.url;
+      const url = forceRefresh ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}refresh=1` : baseUrl;
+      const res = await fetch(url, { cache:forceRefresh ? 'no-store' : 'default', signal:AbortSignal.timeout(25000) });
       if (!res.ok) throw new Error('TDX proxy HTTP ' + res.status);
       freshness = res.headers.get('X-Solov-CCTV') || 'fresh';
       list = await res.json();                // Function 回傳已正規化的攝影機清單
     } else if (CONFIG.cctv.provider === 'CUSTOM'){
-      const res = await fetch(CONFIG.cctv.customApi);
+      const res = await fetch(CONFIG.cctv.customApi, { cache:forceRefresh ? 'no-store' : 'default', signal:AbortSignal.timeout(25000) });
       if (!res.ok) throw new Error('Custom CCTV API HTTP ' + res.status);
       list = await res.json();
     }
-    if (!Array.isArray(list) || !list.length) throw new Error('Empty CCTV list');
+    list = normalizeCameraList(list);
+    if (!list.length) throw new Error('Empty or invalid CCTV list');
     CONFIG.cctv.cameras = list;
+    favoriteCameraIds = new Set([...favoriteCameraIds].filter(id => list.some(camera => camera.id === id)));
+    try { localStorage.setItem(CAMERA_FAVORITES_KEY, JSON.stringify([...favoriteCameraIds])); } catch (_) {}
     if (CONFIG.cctv.provider === 'TDX' && freshness !== 'stale') saveCameraCache(list);
     renderCameras();
     addLog(freshness === 'stale'
@@ -795,6 +929,142 @@ async function fetchLiveCameras(){
    其他互動
    ============================================================ */
 
+function locateUser(){
+  if (!navigator.geolocation){
+    addLog('此裝置不支援定位功能', 'warn');
+    return;
+  }
+  const button = $('locateMe');
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  navigator.geolocation.getCurrentPosition(position => {
+    const location = { lat: position.coords.latitude, lng: position.coords.longitude };
+    if (!userLocationMarker){
+      userLocationMarker = new google.maps.Marker({
+        map,
+        position: location,
+        title: '我的位置',
+        zIndex: 500,
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 8,
+          fillColor: '#37e5d6',
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 2
+        }
+      });
+    } else {
+      userLocationMarker.setPosition(location);
+      userLocationMarker.setMap(map);
+    }
+    map.panTo(location);
+    map.setZoom(Math.max(map.getZoom(), 12));
+    setCursorCoord(location.lat, location.lng);
+    addLog(`已定位：${formatLatLng(location.lat, location.lng)}`, 'ok');
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+  }, error => {
+    const message = error.code === 1 ? '定位權限已拒絕' : error.code === 3 ? '定位逾時，請再試一次' : '無法取得目前位置';
+    addLog(message, 'warn');
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+  }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+}
+
+async function toggleMapFullscreen(){
+  const mapwrap = $('mapwrap');
+  if (document.fullscreenElement === mapwrap){
+    await document.exitFullscreen();
+  } else if (fallbackFullscreen){
+    fallbackFullscreen = false;
+  } else if (mapwrap.requestFullscreen){
+    try { await mapwrap.requestFullscreen(); }
+    catch (_) { fallbackFullscreen = true; }
+  } else {
+    fallbackFullscreen = true;
+  }
+  syncFullscreenButton();
+  google.maps.event.trigger(map, 'resize');
+}
+
+function syncFullscreenButton(){
+  const active = document.fullscreenElement === $('mapwrap') || fallbackFullscreen;
+  document.body.classList.toggle('map-fullscreen', active);
+  $('toggleFullscreen').setAttribute('aria-pressed', String(active));
+  $('toggleFullscreen').setAttribute('aria-label', active ? '離開全螢幕地圖' : '切換全螢幕地圖');
+  $('toggleFullscreen').title = active ? '離開全螢幕' : '切換全螢幕地圖';
+  $('toggleFullscreen').textContent = active ? '×' : '⛶';
+  if (map) google.maps.event.trigger(map, 'resize');
+}
+
+function setPanelOpen(open){
+  $('sidepanel').classList.toggle('open', open);
+  const content = $('sheetContent');
+  const mobile = window.matchMedia('(max-width: 900px)').matches;
+  const moveFocusToHandle = mobile && !open && content.contains(document.activeElement);
+  content.inert = mobile && !open;
+  $('panelToggle').setAttribute('aria-expanded', String(open));
+  $('sheetHandle').setAttribute('aria-expanded', String(open));
+  $('sheetHandle').setAttribute('aria-label', open ? '收合資訊面板' : '展開資訊面板');
+  $('panelToggle').textContent = open ? '收合面板' : '開啟面板';
+  if (moveFocusToHandle) $('sheetHandle').focus({ preventScroll:true });
+}
+
+function togglePanel(){
+  setPanelOpen(!$('sidepanel').classList.contains('open'));
+}
+
+$('panelToggle').onclick = togglePanel;
+$('sheetHandle').onclick = togglePanel;
+setPanelOpen(false);
+window.addEventListener('resize', () => {
+  const open = $('sidepanel').classList.contains('open');
+  setPanelOpen(open);
+});
+$('cameraSearch').addEventListener('input', event => {
+  cameraSearchQuery = event.target.value;
+  cameraListLimit = CAMERA_LIST_PAGE_SIZE;
+  renderCameraList();
+});
+$('favoritesToggle').onclick = () => {
+  showFavoriteCamerasOnly = !showFavoriteCamerasOnly;
+  $('favoritesToggle').setAttribute('aria-pressed', String(showFavoriteCamerasOnly));
+  $('favoritesToggle').classList.toggle('active', showFavoriteCamerasOnly);
+  $('favoritesToggle').innerHTML = `${showFavoriteCamerasOnly ? '★' : '☆'} <span>${showFavoriteCamerasOnly ? '只看收藏' : '收藏'}</span>`;
+  renderCameraList();
+};
+$('cameraLoadMore').onclick = () => {
+  cameraListLimit += CAMERA_LIST_PAGE_SIZE;
+  renderCameraList();
+};
+$('refreshCameras').onclick = async () => {
+  if (cameraRefreshInProgress) return;
+  cameraRefreshInProgress = true;
+  const button = $('refreshCameras');
+  button.disabled = true;
+  button.textContent = '…';
+  button.setAttribute('aria-busy', 'true');
+  try {
+    if (CONFIG.cctv.provider === 'STATIC'){
+      renderCameras();
+      addLog('監視器示範清單已刷新', 'ok');
+    } else {
+      await fetchLiveCameras(true);
+    }
+  } finally {
+    button.disabled = false;
+    button.textContent = '↻';
+    button.removeAttribute('aria-busy');
+    cameraRefreshInProgress = false;
+  }
+};
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if ($('cctv').classList.contains('show')) closeCctv();
+  if ($('sidepanel').classList.contains('open')) setPanelOpen(false);
+});
+
 /* 未載入地圖時，仍可用滑鼠位置模擬座標顯示 */
 $('mapwrap').addEventListener('mousemove', (e) => {
   if (map) return;                       // 有地圖時交由 Google Maps 事件處理
@@ -805,12 +1075,6 @@ $('mapwrap').addEventListener('mousemove', (e) => {
   const lng = 119.3 + fx * 2.9;          // 約 119.3 ~ 122.2°E
   setCursorCoord(lat, lng);
 });
-
-/* 手機面板開關 */
-$('panelToggle').onclick = () => {
-  const open = $('sidepanel').classList.toggle('open');
-  $('panelToggle').textContent = open ? '收合' : '面板';
-};
 
 /* ============================================================
    啟動流程

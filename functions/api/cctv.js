@@ -41,14 +41,17 @@ async function getToken(env) {
 }
 
 export async function onRequestGet({ request, env, waitUntil }) {
+  const forceRefresh = new URL(request.url).searchParams.get("refresh") === "1";
   const freshKey = new Request(new URL("/api/cctv", request.url), { method: "GET" });
   const staleKey = new Request(new URL("/api/cctv?__solov_stale=1", request.url), { method: "GET" });
   let edgeCache = null;
   let staleCameras = null;
   try {
     edgeCache = caches.default;
-    const fresh = await edgeCache.match(freshKey);
-    if (fresh) return fresh;
+    if (!forceRefresh) {
+      const fresh = await edgeCache.match(freshKey);
+      if (fresh) return fresh;
+    }
     const stale = await edgeCache.match(staleKey);
     if (stale) {
       const payload = await stale.json();
@@ -62,7 +65,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
       : json({ error: "TDX credentials are not configured" }, 503);
   }
 
-  if (cameraCache.value && cameraCache.expiresAt > Date.now()) {
+  if (!forceRefresh && cameraCache.value && cameraCache.expiresAt > Date.now()) {
     return json(cameraCache.value, 200, {
       "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300",
       "X-Solov-CCTV": "fresh"
@@ -84,16 +87,21 @@ export async function onRequestGet({ request, env, waitUntil }) {
       .map((camera, index) => {
         const lat = Number(camera.PositionLat);
         const lng = Number(camera.PositionLon);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-        const id = camera.CCTVID || camera.CCTVCameraID || camera.CameraID || `TDX-${index + 1}`;
-        const name = camera.LocationDescription || camera.RoadName || String(id);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+        const id = String(camera.CCTVID || camera.CCTVCameraID || camera.CameraID || `TDX-${index + 1}`).slice(0, 128);
+        const name = String(camera.LocationDescription || camera.RoadName || id).slice(0, 200);
+        let stream = "";
+        try {
+          const candidate = new URL(String(camera.VideoStreamURL || camera.VideoImageURL || "").slice(0, 2048));
+          if (candidate.protocol === "https:" || candidate.protocol === "http:") stream = candidate.href;
+        } catch (_) { /* Ignore malformed or non-HTTP media URLs. */ }
         return {
           id: `TDX-${id}`,
-          name: String(name),
+          name,
           lat,
           lng,
-          area: String(camera.RoadName || camera.LocationDescription || "台灣高速公路"),
-          stream: String(camera.VideoStreamURL || camera.VideoImageURL || "")
+          area: String(camera.RoadName || camera.LocationDescription || "台灣高速公路").slice(0, 200),
+          stream
         };
       })
       .filter(Boolean);
