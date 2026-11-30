@@ -11,9 +11,9 @@
   SOLOV 天眼系統 (Solov Sky Eye System)
   ------------------------------------------------------------
   使用方式：
-    1. 將下方 CONFIG.googleMapsApiKey 的 'YOUR_API_KEY'
-       換成你自己的 Google Maps JavaScript API Key
-       （需在 Google Cloud Console 啟用 Maps JavaScript API）。
+    1. 在 Cloudflare Pages 專案設定 GOOGLE_MAPS_API_KEY 環境變數；
+       Pages Function 會在執行時提供給頁面，不必把 Key 寫進 Git。
+       Google Maps 瀏覽器 Key 仍會傳到訪客瀏覽器，應限制 HTTP referrer。
     2. 飛機資料來源（OpenSky / ADS-B Exchange）與監視器串流
        （交通部 TDX / 各縣市 CCTV）目前留空，填入後即會切換為
        真實資料；未填寫時使用模擬資料以維持介面展示效果。
@@ -858,7 +858,7 @@ body::after{
       <h3>衛星圖層待命</h3>
       <p>
         尚未偵測到有效的 Google Maps API Key<br>
-        請於 <code>CONFIG.googleMapsApiKey</code> 填入你的 Key
+        請在 Cloudflare Pages 設定 <code>GOOGLE_MAPS_API_KEY</code>
       </p>
     </div>
 
@@ -930,9 +930,8 @@ body::after{
    ============================================================ */
 const CONFIG = {
 
-  /* 【必填】Google Maps JavaScript API Key
-     ← 把你的 Key 貼在這裡（替換 YOUR_API_KEY） */
-  googleMapsApiKey: 'YOUR_API_KEY',
+  /* Google Maps Key 由 Pages Function 從環境變數送來，不存放於原始碼 */
+  googleMapsApiKey: '',
 
   /* 地圖初始設定：全台灣、衛星圖、縮放 8 */
   map: {
@@ -1122,11 +1121,22 @@ updateClock();
    Google Maps 載入與初始化
    ============================================================ */
 
-/** 動態載入 Google Maps JS API（Key 由 CONFIG 讀取） */
-function loadGoogleMaps(){
-  const key = CONFIG.googleMapsApiKey;
-  if (!key || key === 'YOUR_API_KEY'){
-    addLog('未設定 Google Maps API Key，進入待命模式', 'warn');
+/** 從 Pages Function 取得環境變數，再載入 Google Maps JS API */
+async function loadGoogleMaps(){
+  let key = '';
+  try {
+    const response = await fetch('/api/config', { cache: 'no-store' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const config = await response.json();
+    key = config.googleMapsApiKey || '';
+    CONFIG.googleMapsApiKey = key;
+  } catch (error) {
+    addLog('無法讀取 Pages 設定，進入待命模式', 'warn');
+    setConnection('STANDBY', 'gold');
+    return;
+  }
+  if (!key){
+    addLog('未設定 GOOGLE_MAPS_API_KEY，進入待命模式', 'warn');
     setConnection('STANDBY', 'gold');
     return;
   }

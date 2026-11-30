@@ -14,10 +14,11 @@
 
 ## 使用
 
-1. 開啟 `index.html`，或部署到任意靜態主機。
-2. 將 `CONFIG.googleMapsApiKey` 的 `YOUR_API_KEY` 換成你的 Google Maps JavaScript API Key。
-3. 需要真實航班時，把 `CONFIG.aircraft.provider` 改為 `OPENSKY` 或 `ADSBX` 並填入金鑰。
-4. 需要真實監視器時，把 `CONFIG.cctv.provider` 改為 `TDX` 或 `CUSTOM` 並填入金鑰。
+1. 在 Cloudflare Pages 專案的 Production 環境設定 `GOOGLE_MAPS_API_KEY`。
+2. `/api/config` Pages Function 從環境變數讀取 Key；前端原始碼不包含 Key。
+3. Google Maps JavaScript API Key 必須傳到瀏覽器，請在 Google Cloud Console 限制 HTTP referrer 為你的網站網域。
+4. 需要真實航班時，把 `CONFIG.aircraft.provider` 改為 `OPENSKY` 或 `ADSBX` 並填入金鑰。
+5. 需要真實監視器時，把 `CONFIG.cctv.provider` 改為 `TDX` 或 `CUSTOM` 並填入金鑰。
 
 ## 技術
 
