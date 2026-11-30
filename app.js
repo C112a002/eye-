@@ -84,7 +84,9 @@ let map = null;                 // Google Map 實例
 let infoWindow = null;          // 共用的資訊視窗
 let aircraft = [];              // 飛機資料
 let aircraftMarkers = new Map(); // id → Marker
-let cameraMarkers = [];         // 監視器 Marker
+let cameraMarkers = new Map();  // 僅保存當前視窗內的 CCTV Marker
+const CAMERA_MARKER_MIN_ZOOM = 10;
+const MAX_VISIBLE_CAMERA_MARKERS = 250;
 let selectedAircraftId = null;
 let tickCount = 0;
 
@@ -147,7 +149,8 @@ function updateSimCameras(){
   if (map) return;
   const layer = $('simLayer');
   layer.querySelectorAll('.sim-cam').forEach(el => el.remove());
-  CONFIG.cctv.cameras.forEach(c => {
+  // 待命模式只是示意，不建立全量 TDX 節點，以免地圖尚未就緒時卡住畫面。
+  CONFIG.cctv.cameras.slice(0, 40).forEach(c => {
     const p = latLngToPercent(c.lat, c.lng);
     const el = document.createElement('div');
     el.className = 'sim-cam';
@@ -258,7 +261,10 @@ function initMap(){
     $('zoomLevel').textContent = z;
     $('scaleText').textContent = `ZOOM ${z} · CENTER ${c.lat().toFixed(3)}, ${c.lng().toFixed(3)}`;
   };
-  map.addListener('idle', syncView);
+  map.addListener('idle', () => {
+    syncView();
+    updateCameraMarkers();
+  });
   map.addListener('zoom_changed', syncView);
   syncView();
 
@@ -601,21 +607,71 @@ function renderCameras(){
     el.onclick = () => selectCamera(el.dataset.cam);
   });
 
-  // 地圖標記
+  // 地圖未就緒時使用模擬節點；地圖就緒後依縮放和視窗範圍載入標記。
   if (!map){ updateSimCameras(); return; }   // 地圖未就緒時改畫在模擬圖層
-  cameraMarkers.forEach(m => m.setMap(null));
-  cameraMarkers = cams.map(c => {
+  updateCameraMarkers();
+}
+
+/** 僅在放大至區域層級後，建立可視地圖範圍內的 CCTV 標記。 */
+function updateCameraMarkers(){
+  if (!map) return;
+
+  const bounds = map.getBounds();
+  const zoom = map.getZoom() || 0;
+  if (zoom < CAMERA_MARKER_MIN_ZOOM || !bounds){
+    cameraMarkers.forEach(marker => marker.setMap(null));
+    cameraMarkers.clear();
+    return;
+  }
+
+  const center = map.getCenter();
+  const centerLat = center.lat();
+  const centerLng = center.lng();
+  const cosLat = Math.cos(centerLat * Math.PI / 180);
+  let visibleCameras = CONFIG.cctv.cameras.filter(camera => {
+    const lat = Number(camera.lat);
+    const lng = Number(camera.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) && bounds.contains({ lat, lng });
+  });
+
+  // 密集區域只載入離目前畫面中心最近的節點；再放大即可查看更細部標記。
+  if (visibleCameras.length > MAX_VISIBLE_CAMERA_MARKERS){
+    const distance = camera => {
+      const dy = Number(camera.lat) - centerLat;
+      const dx = (Number(camera.lng) - centerLng) * cosLat;
+      return dx * dx + dy * dy;
+    };
+    visibleCameras = visibleCameras.sort((a, b) => distance(a) - distance(b)).slice(0, MAX_VISIBLE_CAMERA_MARKERS);
+  }
+
+  const visibleIds = new Set(visibleCameras.map(camera => camera.id));
+  cameraMarkers.forEach((marker, id) => {
+    if (!visibleIds.has(id)){
+      marker.setMap(null);
+      cameraMarkers.delete(id);
+    }
+  });
+
+  visibleCameras.forEach(camera => {
+    const position = { lat: Number(camera.lat), lng: Number(camera.lng) };
+    const existing = cameraMarkers.get(camera.id);
+    if (existing){
+      existing.setPosition(position);
+      existing.setTitle(camera.name);
+      return;
+    }
+
     const marker = new google.maps.Marker({
       map,
-      position: { lat: c.lat, lng: c.lng },
+      position,
       icon: cameraSymbol(),
-      title: c.name,
+      title: camera.name,
       zIndex: 50,
-      optimized: false
+      optimized: true
     });
-    marker.addListener('click', () => selectCamera(c.id));
-    marker.camId = c.id;
-    return marker;
+    marker.addListener('click', () => selectCamera(camera.id));
+    marker.camId = camera.id;
+    cameraMarkers.set(camera.id, marker);
   });
 }
 
