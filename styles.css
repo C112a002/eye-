@@ -1,0 +1,724 @@
+/* ============================================================
+   1. 基礎變數與全域樣式（深色軍事科技風）
+   ============================================================ */
+:root{
+  --bg:          #04070a;          /* 最深底色 */
+  --bg-2:        #071117;          /* 面板底色 */
+  --panel:       rgba(7,17,23,.90);
+  --panel-2:     rgba(12,26,33,.85);
+  --line:        rgba(227,187,99,.42);   /* 金色線條 */
+  --line-soft:   rgba(110,200,200,.14);  /* 青色細線 */
+  --gold:        #e3bb63;
+  --gold-dim:    #8a6f38;
+  --cyan:        #37e5d6;
+  --cyan-dim:    #1b7f7a;
+  --green:       #4dff9a;
+  --red:         #ff5c5c;
+  --text:        #c9dcdc;
+  --muted:       #6d8a8a;
+  --font-mono:   "SFMono-Regular", "JetBrains Mono", Consolas, "Noto Sans Mono", Menlo, monospace;
+  --font-ui:     "SFMono-Regular", "Rajdhani", "Noto Sans TC", Consolas, monospace;
+}
+
+*{ box-sizing:border-box; }
+
+html, body{
+  margin:0; padding:0;
+  height:100%;
+  background:var(--bg);
+  color:var(--text);
+  font-family:var(--font-ui);
+  overflow:hidden;
+  -webkit-font-smoothing:antialiased;
+  -webkit-tap-highlight-color:transparent;
+}
+body{ display:flex; flex-direction:column; }
+
+/* 背景微光暈染，增加科技縱深感 */
+body::before{
+  content:"";
+  position:fixed; inset:0;
+  background:
+    radial-gradient(900px 500px at 15% 0%, rgba(227,187,99,.07), transparent 60%),
+    radial-gradient(800px 600px at 100% 100%, rgba(55,229,214,.06), transparent 60%),
+    linear-gradient(180deg, #050a0d 0%, #03060a 100%);
+  z-index:-2;
+}
+/* 背景細格線 */
+body::after{
+  content:"";
+  position:fixed; inset:0;
+  background-image:
+    linear-gradient(rgba(120,200,200,.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(120,200,200,.035) 1px, transparent 1px);
+  background-size:48px 48px;
+  z-index:-1;
+  pointer-events:none;
+}
+
+/* 全螢幕掃描線（CRT 質感） */
+#scanlines{
+  position:fixed; inset:0;
+  pointer-events:none;
+  z-index:60;
+  background:repeating-linear-gradient(
+      0deg,
+      rgba(0,0,0,.22) 0px,
+      rgba(0,0,0,.22) 1px,
+      rgba(0,0,0,0) 1px,
+      rgba(0,0,0,0) 3px);
+  opacity:.55;
+  animation:flicker 6s infinite steps(60);
+}
+@keyframes flicker{
+  0%,100%{ opacity:.55; }
+  50%    { opacity:.48; }
+}
+
+/* 四角暗角 */
+#vignette{
+  position:fixed; inset:0;
+  pointer-events:none;
+  z-index:59;
+  background:radial-gradient(120% 100% at 50% 50%, transparent 55%, rgba(0,0,0,.55) 100%);
+}
+
+/* ============================================================
+   2. 頂部狀態列
+   ============================================================ */
+#topbar{
+  position:relative;
+  z-index:30;
+  display:flex;
+  align-items:center;
+  gap:18px;
+  flex:0 0 auto;
+  min-height:64px;
+  padding:8px 16px;
+  background:linear-gradient(180deg, rgba(11,22,29,.97) 0%, rgba(5,11,15,.92) 100%);
+  border-bottom:1px solid var(--line);
+  box-shadow:0 4px 26px rgba(0,0,0,.7);
+}
+#topbar::after{
+  content:"";
+  position:absolute; left:0; right:0; bottom:-1px; height:1px;
+  background:linear-gradient(90deg, transparent, var(--gold), transparent);
+  opacity:.75;
+}
+
+/* 品牌區 */
+.brand{ display:flex; align-items:center; gap:12px; flex-shrink:0; }
+.brand .eye{
+  width:38px; height:38px;
+  display:grid; place-items:center;
+  border:1px solid var(--line);
+  background:radial-gradient(circle at 50% 50%, rgba(227,187,99,.16), transparent 70%);
+  box-shadow:0 0 14px rgba(227,187,99,.25) inset, 0 0 10px rgba(227,187,99,.15);
+}
+.brand .eye img{ width:100%; height:100%; display:block; object-fit:cover; }
+.brand h1{
+  margin:0;
+  font-size:19px;
+  letter-spacing:.18em;
+  color:var(--gold);
+  font-weight:700;
+  text-shadow:0 0 12px rgba(227,187,99,.45);
+  white-space:nowrap;
+}
+.brand h1 span{ color:var(--text); font-weight:500; letter-spacing:.12em; }
+.brand p{
+  margin:2px 0 0;
+  font-size:9px;
+  letter-spacing:.28em;
+  color:var(--muted);
+  white-space:nowrap;
+}
+
+/* 狀態膠囊 */
+.pills{ display:flex; gap:8px; align-items:center; flex-wrap:nowrap; overflow:hidden; }
+.pill{
+  display:flex; align-items:center; gap:6px;
+  padding:5px 10px;
+  border:1px solid var(--line-soft);
+  background:rgba(0,0,0,.42);
+  font-size:10.5px;
+  letter-spacing:.1em;
+  color:var(--muted);
+  white-space:nowrap;
+}
+.pill b{ color:var(--cyan); font-weight:600; letter-spacing:.08em; }
+.pill b.gold{ color:var(--gold); }
+
+.dot{
+  width:7px; height:7px; border-radius:50%;
+  display:inline-block; flex-shrink:0;
+  background:var(--green);
+  box-shadow:0 0 8px var(--green);
+  animation:blink 1.8s infinite;
+}
+.dot.cyan{ background:var(--cyan); box-shadow:0 0 8px var(--cyan); animation-delay:.4s; }
+.dot.gold{ background:var(--gold); box-shadow:0 0 8px var(--gold); animation-delay:.8s; }
+.dot.red { background:var(--red);  box-shadow:0 0 8px var(--red);  animation-delay:.2s; }
+@keyframes blink{ 0%,100%{opacity:1;} 50%{opacity:.2;} }
+
+/* 游標座標 */
+.coord{
+  margin-left:auto;
+  display:flex; align-items:baseline; gap:10px;
+  padding:6px 12px;
+  border:1px solid var(--line-soft);
+  background:linear-gradient(180deg, rgba(55,229,214,.06), rgba(0,0,0,.35));
+  flex-shrink:0;
+}
+.coord .clabel{ font-size:9px; letter-spacing:.24em; color:var(--gold-dim); }
+.coord .cval{
+  font-family:var(--font-mono);
+  font-size:13.5px;
+  letter-spacing:.09em;
+  color:var(--cyan);
+  text-shadow:0 0 10px rgba(55,229,214,.55);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+
+/* 時鐘 */
+.clock{
+  display:flex; flex-direction:column; align-items:flex-end;
+  line-height:1.15; flex-shrink:0;
+}
+.clock #clockTime{
+  font-family:var(--font-mono);
+  font-size:14px; color:var(--gold);
+  letter-spacing:.1em; font-variant-numeric:tabular-nums;
+}
+.clock #clockDate{ font-size:9px; color:var(--muted); letter-spacing:.18em; }
+
+/* 手機面板開關（桌機隱藏） */
+.panel-toggle{
+  display:none;
+  padding:6px 12px;
+  background:rgba(227,187,99,.1);
+  border:1px solid var(--line);
+  color:var(--gold);
+  font-family:var(--font-ui);
+  font-size:11px; letter-spacing:.16em;
+  cursor:pointer;
+}
+
+/* ============================================================
+   3. 主體佈局
+   ============================================================ */
+#main{
+  display:flex;
+  flex:1 1 auto;
+  height:auto;
+  min-height:0;
+}
+
+/* ---------- 左側資訊面板 ---------- */
+#sidepanel{
+  width:318px;
+  flex:0 0 318px;
+  height:100%;
+  padding:12px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  background:linear-gradient(180deg, rgba(8,18,24,.95), rgba(4,9,13,.96));
+  border-right:1px solid var(--line);
+  box-shadow:6px 0 26px rgba(0,0,0,.55);
+  display:flex;
+  flex-direction:column;
+  gap:11px;
+  z-index:20;
+}
+#sidepanel::-webkit-scrollbar{ width:5px; }
+#sidepanel::-webkit-scrollbar-track{ background:rgba(255,255,255,.03); }
+#sidepanel::-webkit-scrollbar-thumb{ background:rgba(227,187,99,.4); }
+
+/* 面板卡片 */
+.card{
+  position:relative;
+  padding:10px 12px 11px;
+  background:linear-gradient(160deg, rgba(16,32,39,.82), rgba(6,13,17,.88));
+  border:1px solid var(--line-soft);
+}
+.card::before{
+  content:""; position:absolute; top:-1px; left:-1px;
+  width:11px; height:11px;
+  border-top:1px solid var(--gold); border-left:1px solid var(--gold);
+}
+.card::after{
+  content:""; position:absolute; bottom:-1px; right:-1px;
+  width:11px; height:11px;
+  border-bottom:1px solid var(--gold); border-right:1px solid var(--gold);
+}
+.card h2{
+  margin:0 0 9px;
+  display:flex; align-items:center; justify-content:space-between;
+  font-size:10.5px; font-weight:600;
+  letter-spacing:.2em;
+  color:var(--gold);
+  padding-bottom:7px;
+  border-bottom:1px dashed rgba(227,187,99,.25);
+}
+.card h2 .tag{
+  font-size:9px; letter-spacing:.12em; color:var(--cyan-dim);
+  border:1px solid var(--line-soft); padding:1px 6px;
+}
+.card h2 .tag.live{ color:var(--green); border-color:rgba(77,255,154,.35); }
+
+/* 資訊列 */
+.row{
+  display:flex; justify-content:space-between; align-items:baseline; gap:10px;
+  font-size:12px;
+  padding:4.5px 0;
+  border-bottom:1px dashed rgba(120,200,200,.1);
+}
+.row:last-child{ border-bottom:none; }
+.row .k{ color:var(--muted); letter-spacing:.06em; white-space:nowrap; }
+.row .v{
+  color:var(--cyan);
+  text-align:right;
+  font-family:var(--font-mono);
+  font-variant-numeric:tabular-nums;
+  letter-spacing:.04em;
+}
+.row .v.gold{ color:var(--gold); }
+.row .v.green{ color:var(--green); }
+.row .v.source-value{ font-size:10.5px; }
+
+/* 訊號強度條 */
+.signal{ display:flex; gap:3px; align-items:flex-end; height:14px; }
+.signal i{
+  display:block; width:5px; background:var(--gold);
+  box-shadow:0 0 6px rgba(227,187,99,.5);
+  animation:signalPulse 1.6s infinite ease-in-out;
+}
+.signal i:nth-child(1){ height:30%; animation-delay:0s; }
+.signal i:nth-child(2){ height:50%; animation-delay:.15s; }
+.signal i:nth-child(3){ height:70%; animation-delay:.3s; }
+.signal i:nth-child(4){ height:85%; animation-delay:.45s; }
+.signal i:nth-child(5){ height:100%; animation-delay:.6s; }
+@keyframes signalPulse{ 0%,100%{opacity:1;} 50%{opacity:.35;} }
+
+/* 列表（飛機 / 監視器共用） */
+.list{ display:flex; flex-direction:column; gap:2px; max-height:196px; overflow-y:auto; }
+.list::-webkit-scrollbar{ width:4px; }
+.list::-webkit-scrollbar-thumb{ background:rgba(55,229,214,.35); }
+
+.item{
+  padding:6px 8px;
+  border-left:2px solid transparent;
+  background:rgba(255,255,255,.02);
+  cursor:pointer;
+  transition:background .15s, border-color .15s;
+}
+.item:hover, .item.active{
+  background:rgba(55,229,214,.09);
+  border-left-color:var(--cyan);
+}
+.item .top-line{
+  display:flex; justify-content:space-between; align-items:center; gap:8px;
+  font-size:11.5px;
+}
+.item .code{
+  color:var(--gold); font-family:var(--font-mono); letter-spacing:.09em; font-weight:600;
+}
+.item .type{ color:var(--muted); font-size:9.5px; letter-spacing:.06em; }
+.item .sub{
+  display:flex; gap:10px; margin-top:3px;
+  font-size:9.5px; color:var(--cyan-dim);
+  font-family:var(--font-mono);
+  letter-spacing:.04em;
+}
+.item .sub .hi{ color:var(--cyan); }
+
+/* 系統日誌 */
+.log{
+  font-family:var(--font-mono);
+  font-size:10px;
+  line-height:1.65;
+  color:var(--cyan-dim);
+  max-height:104px;
+  overflow:hidden;
+}
+.log div{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.log-time{ color:#5f7d7d; }
+.log .ok{ color:var(--green); }
+.log .warn{ color:var(--gold); }
+.log .err{ color:var(--red); }
+
+/* ---------- 地圖區 ---------- */
+#mapwrap{
+  position:relative;
+  flex:1;
+  min-width:0;
+  background:
+    radial-gradient(700px 500px at 50% 45%, rgba(20,45,55,.55), transparent 70%),
+    #03070a;
+  overflow:hidden;
+}
+
+#map{
+  position:absolute; inset:0;
+  background:#03070a;
+}
+
+/* 軍事風青色濾鏡（疊在地圖上，不影響互動） */
+#tint{
+  position:absolute; inset:0;
+  pointer-events:none;
+  z-index:3;
+  background:
+    radial-gradient(120% 90% at 50% 50%, transparent 40%, rgba(0,10,14,.55) 100%),
+    linear-gradient(0deg, rgba(55,229,214,.05), rgba(55,229,214,.05));
+  mix-blend-mode:normal;
+}
+
+/* 地圖四角括號 */
+.hud-corner{
+  position:absolute; width:30px; height:30px;
+  border:2px solid var(--gold);
+  opacity:.5; pointer-events:none; z-index:8;
+}
+.hud-corner.tl{ top:12px; left:12px; border-right:none; border-bottom:none; }
+.hud-corner.tr{ top:12px; right:12px; border-left:none; border-bottom:none; }
+.hud-corner.bl{ bottom:12px; left:12px; border-right:none; border-top:none; }
+.hud-corner.br{ bottom:12px; right:12px; border-left:none; border-top:none; }
+
+/* 地圖左上角文字標籤 */
+.hud-label{
+  position:absolute; top:18px; left:54px;
+  z-index:9; pointer-events:none;
+  font-size:10px; letter-spacing:.24em;
+  color:var(--gold);
+  text-shadow:0 0 10px rgba(0,0,0,.9);
+  display:flex; align-items:center; gap:8px;
+}
+.hud-label .dot{ width:6px; height:6px; }
+
+/* 右上角地圖控制鈕 */
+.mapbtns{
+  position:absolute; top:18px; right:52px;
+  z-index:11;
+  display:flex; flex-direction:column; gap:6px;
+}
+.mapbtns button{
+  width:38px; height:34px;
+  display:grid; place-items:center;
+  background:rgba(4,12,16,.88);
+  border:1px solid var(--line);
+  color:var(--gold);
+  font-family:var(--font-mono);
+  font-size:15px;
+  cursor:pointer;
+  transition:background .15s, color .15s;
+}
+.mapbtns button:hover{ background:rgba(227,187,99,.18); color:#fff; }
+.mapbtns button.active{
+  background:rgba(55,229,214,.2);
+  border-color:var(--cyan);
+  color:var(--cyan);
+  box-shadow:0 0 12px rgba(55,229,214,.35);
+}
+.mapbtns button.txt{ font-size:10px; letter-spacing:.05em; }
+
+/* 左下角雷達掃描裝飾 */
+#radar{
+  position:absolute; left:18px; bottom:18px;
+  width:112px; height:112px;
+  border-radius:50%;
+  border:1px solid rgba(227,187,99,.35);
+  background:radial-gradient(circle, rgba(55,229,214,.05), rgba(0,0,0,.45) 70%);
+  pointer-events:none;
+  z-index:9;
+  opacity:.75;
+  overflow:hidden;
+}
+#radar::before, #radar::after{
+  content:""; position:absolute; background:rgba(227,187,99,.18);
+}
+#radar::before{ left:50%; top:0; bottom:0; width:1px; }
+#radar::after{ top:50%; left:0; right:0; height:1px; }
+#radar .sweep{
+  position:absolute; inset:0;
+  background:conic-gradient(from 0deg, rgba(55,229,214,.45), transparent 55deg, transparent 360deg);
+  animation:sweep 4.2s linear infinite;
+}
+@keyframes sweep{ to{ transform:rotate(360deg); } }
+#radar .ring{
+  position:absolute; inset:22px;
+  border:1px solid rgba(227,187,99,.16); border-radius:50%;
+}
+#radar .ring2{ position:absolute; inset:44px; border:1px solid rgba(227,187,99,.16); border-radius:50%; }
+#radar .blip{
+  position:absolute; width:5px; height:5px; border-radius:50%;
+  background:var(--gold); box-shadow:0 0 8px var(--gold);
+  animation:blip 3s infinite;
+}
+.blip-a{ left:34%; top:28%; }
+.blip-b{ left:62%; top:56%; animation-delay:1.2s; }
+.blip-c{ left:48%; top:72%; animation-delay:2.1s; }
+@keyframes blip{ 0%,70%,100%{ opacity:0; } 75%,90%{ opacity:1; } }
+
+/* 比例尺文字 */
+.scalebar{
+  position:absolute; right:54px; bottom:20px;
+  z-index:9; pointer-events:none;
+  font-family:var(--font-mono);
+  font-size:10px; letter-spacing:.14em;
+  color:rgba(201,220,220,.7);
+  text-shadow:0 0 8px #000;
+  text-align:right;
+}
+
+/* 地圖載入失敗 / 未填 Key 的待命畫面 */
+#fallback{
+  position:absolute; inset:0;
+  z-index:6;
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center;
+  gap:14px;
+  background:
+    radial-gradient(600px 380px at 50% 50%, rgba(20,50,60,.55), transparent 70%),
+    repeating-linear-gradient(0deg, rgba(120,200,200,.05) 0 1px, transparent 1px 60px),
+    repeating-linear-gradient(90deg, rgba(120,200,200,.05) 0 1px, transparent 1px 60px),
+    #040a0d;
+  text-align:center;
+  padding:20px;
+}
+#fallback.hide{ display:none; }
+
+/* 未接上 Google Maps 時的「離線模擬圖層」：以座標比例繪製飛機與監視節點 */
+#simLayer{ position:absolute; inset:0; z-index:7; pointer-events:none; }
+#simLayer.hide{ display:none; }
+.sim-plane{
+  position:absolute;
+  width:13px; height:13px;
+  background:var(--gold);
+  clip-path:polygon(50% 0%, 88% 100%, 50% 76%, 12% 100%);
+  filter:drop-shadow(0 0 6px rgba(227,187,99,.85));
+  transition:left 1s linear, top 1s linear;
+}
+.sim-cam{
+  position:absolute;
+  width:9px; height:9px;
+  background:var(--cyan);
+  box-shadow:0 0 9px var(--cyan);
+  transform:translate(-50%,-50%) rotate(45deg);
+  pointer-events:auto;
+  cursor:pointer;
+}
+#fallback .radar-big{
+  width:120px; height:120px; border-radius:50%;
+  border:1px solid rgba(227,187,99,.5);
+  position:relative;
+  box-shadow:0 0 40px rgba(55,229,214,.15), inset 0 0 30px rgba(55,229,214,.08);
+  overflow:hidden;
+}
+#fallback .radar-big .sweep{
+  position:absolute; inset:0;
+  background:conic-gradient(from 0deg, rgba(55,229,214,.55), transparent 70deg, transparent 360deg);
+  animation:sweep 3.6s linear infinite;
+}
+#fallback .radar-big::after{
+  content:""; position:absolute; inset:38px;
+  border:1px solid rgba(227,187,99,.25); border-radius:50%;
+}
+#fallback h3{
+  margin:0; font-size:14px; letter-spacing:.3em;
+  color:var(--gold); font-weight:600;
+  text-shadow:0 0 14px rgba(227,187,99,.4);
+}
+#fallback p{
+  margin:0; font-size:11px; letter-spacing:.1em; line-height:1.9;
+  color:var(--muted);
+}
+#fallback code{
+  color:var(--cyan); font-family:var(--font-mono);
+  border:1px solid var(--line-soft); padding:1px 6px;
+}
+
+/* ============================================================
+   4. 監視器即時影像視窗
+   ============================================================ */
+#cctv{
+  position:absolute;
+  right:20px; bottom:20px;
+  width:344px;
+  z-index:14;
+  background:rgba(4,11,15,.95);
+  border:1px solid var(--line);
+  box-shadow:0 14px 50px rgba(0,0,0,.8), 0 0 24px rgba(55,229,214,.08);
+  display:none;
+}
+#cctv.show{ display:block; animation:pop .18s ease-out; }
+@keyframes pop{ from{ transform:translateY(8px); opacity:0; } to{ transform:none; opacity:1; } }
+
+#cctv .head{
+  display:flex; align-items:center; justify-content:space-between;
+  padding:7px 10px;
+  border-bottom:1px solid var(--line-soft);
+  background:linear-gradient(90deg, rgba(227,187,99,.1), transparent);
+}
+#cctv .head .t{
+  font-size:10.5px; letter-spacing:.16em; color:var(--gold);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+#cctv .head .x{
+  background:none; border:none; color:var(--muted);
+  font-size:16px; line-height:1; cursor:pointer; padding:0 2px;
+}
+#cctv .head .x:hover{ color:var(--red); }
+
+#cctv .screen{
+  position:relative;
+  aspect-ratio:16 / 9;
+  background:
+    repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 1px, transparent 1px 3px),
+    radial-gradient(circle at 50% 45%, #0d2228, #03080a 70%);
+  overflow:hidden;
+}
+#cctv .screen video, #cctv .screen img{
+  width:100%; height:100%; object-fit:cover; display:block;
+}
+#cctv .nosignal{
+  position:absolute; inset:0;
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:6px;
+  color:rgba(201,220,220,.5);
+}
+#cctv .nosignal .big{
+  font-family:var(--font-mono);
+  font-size:16px; letter-spacing:.32em;
+  color:rgba(227,187,99,.75);
+  animation:blink 2.4s infinite;
+}
+#cctv .nosignal .small{ font-size:9.5px; letter-spacing:.18em; }
+
+/* 監視器畫面 HUD 疊層 */
+#cctv .ovl{
+  position:absolute; inset:0;
+  pointer-events:none;
+  padding:8px 9px;
+  display:flex; flex-direction:column; justify-content:space-between;
+  font-family:var(--font-mono);
+  font-size:9.5px;
+  letter-spacing:.1em;
+  color:rgba(201,220,220,.85);
+  text-shadow:0 0 6px #000;
+}
+#cctv .ovl .top, #cctv .ovl .bot{ display:flex; justify-content:space-between; }
+#cctv .ovl .rec{ color:var(--red); display:flex; align-items:center; gap:5px; }
+#cctv .ovl .rec i{
+  width:6px; height:6px; border-radius:50%; background:var(--red);
+  box-shadow:0 0 8px var(--red); animation:blink 1.1s infinite;
+}
+#cctv .screen::after{  /* 掃描光帶 */
+  content:"";
+  position:absolute; left:0; right:0; height:26px;
+  background:linear-gradient(180deg, transparent, rgba(55,229,214,.10), transparent);
+  animation:scan 5s linear infinite;
+  pointer-events:none;
+}
+@keyframes scan{ 0%{ top:-26px; } 100%{ top:100%; } }
+
+#cctv .foot{
+  padding:7px 10px;
+  display:flex; justify-content:space-between; gap:8px;
+  font-size:9.5px; letter-spacing:.1em; color:var(--muted);
+  border-top:1px solid var(--line-soft);
+}
+#cctv .foot b{ color:var(--cyan); font-weight:500; }
+
+/* ============================================================
+   5. Google Maps InfoWindow 深色化
+   ============================================================ */
+.gm-style .gm-style-iw-c{
+  background:rgba(4,12,16,.96) !important;
+  border:1px solid var(--line) !important;
+  border-radius:0 !important;
+  box-shadow:0 0 30px rgba(0,0,0,.9) !important;
+  padding:0 !important;
+}
+.gm-style .gm-style-iw-d{ overflow:hidden !important; }
+.gm-style .gm-style-iw-tc::after{ background:var(--line) !important; }
+.gm-style button.gm-ui-hover-effect{ opacity:.85; }
+.gm-style button.gm-ui-hover-effect span{
+  background:var(--gold) !important; width:16px !important; height:16px !important;
+}
+
+.iw{ padding:11px 13px; min-width:180px; color:var(--text); font-family:var(--font-ui); }
+.iw h4{
+  margin:0 0 7px; font-size:12.5px; letter-spacing:.14em;
+  color:var(--gold); font-weight:600;
+  border-bottom:1px dashed rgba(227,187,99,.3); padding-bottom:6px;
+}
+.iw .r{ display:flex; justify-content:space-between; gap:14px; font-size:11px; padding:2.5px 0; }
+.iw .r span:first-child{ color:var(--muted); }
+.iw .r span:last-child{ color:var(--cyan); font-family:var(--font-mono); }
+.iw .note{ margin-top:7px; font-size:9.5px; color:var(--muted); letter-spacing:.06em; }
+
+/* ============================================================
+   6. 響應式（手機 / 平板）
+   ============================================================ */
+@media (max-width: 1080px){
+  .brand p{ display:none; }
+  .pills .pill.hide-md{ display:none; }
+}
+
+@media (max-width: 900px){
+  #topbar{
+    z-index:50;              /* 高於面板抽屜，讓浮動開關保持可見 */
+    min-height:52px;
+    padding:8px 10px;
+    gap:8px; flex-wrap:wrap;
+  }
+  .brand{ flex:1 1 auto; min-width:0; }
+  .brand h1{ font-size:15px; letter-spacing:.12em; }
+  .brand .eye{ width:30px; height:30px; }
+  .pills{ order:3; width:100%; gap:6px; overflow-x:auto; padding-bottom:2px; }
+  .pill{ font-size:9.5px; padding:4px 8px; }
+  .coord{ margin-left:auto; padding:4px 8px; }
+  .coord .clabel{ display:none; }
+  .coord .cval{ font-size:11.5px; }
+  .clock{ display:none; }
+
+  /* 面板開關改為浮動按鈕，固定在右下角 */
+  .panel-toggle{
+    display:block;
+    position:fixed;
+    right:12px; bottom:16px;
+    z-index:46;
+    padding:9px 14px;
+    background:rgba(8,18,24,.94);
+    box-shadow:0 6px 22px rgba(0,0,0,.7), 0 0 14px rgba(227,187,99,.12);
+  }
+  #sidepanel{ padding-bottom:58px; }
+
+  #main{ height:auto; position:relative; }
+
+  #sidepanel{
+    position:fixed;
+    left:0; right:0; bottom:0;
+    width:auto; flex:none;
+    height:56vh;
+    z-index:40;
+    border-right:none;
+    border-top:1px solid var(--line);
+    box-shadow:0 -10px 40px rgba(0,0,0,.8);
+    transform:translateY(calc(100% - 0px));
+    transition:transform .28s ease;
+  }
+  #sidepanel.open{ transform:translateY(0); }
+
+  #cctv{
+    right:8px; left:8px; bottom:8px;
+    width:auto;
+    z-index:45;
+  }
+  #radar{ width:86px; height:86px; left:12px; bottom:12px; }
+  .mapbtns{ right:44px; top:14px; }
+  .hud-label{ left:50px; font-size:9px; }
+  .scalebar{ display:none; }
+}

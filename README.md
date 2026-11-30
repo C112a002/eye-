@@ -22,6 +22,15 @@
 6. `/api/cctv` Pages Function 以 OAuth 2.0 Client Credentials 取得 TDX CCTV 資料；前端不接觸憑證或 Access Token。
 7. 自訂監視器清單可將 `CONFIG.cctv.provider` 改為 `CUSTOM` 並設定 API URL。
 
+## 檔案結構
+
+- `index.html`：頁面結構與外部 CSS／JavaScript 的載入入口。
+- `styles.css`：介面版面、深色主題、地圖 HUD 與手機版樣式。
+- `app.js`：Google Maps、TDX 攝影機、飛機標記與互動邏輯。
+- `assets/solov-icon.jpg`：使用者提供的天眼系統品牌圖標。
+- `favicon.ico`、`apple-touch-icon.png`：瀏覽器分頁與 iOS 主畫面圖標。
+- `functions/api/`：Cloudflare Pages API Functions 與伺服器端設定代理。
+
 ## 技術
 
 純 HTML + CSS + JavaScript，無其他框架依賴。
