@@ -1,0 +1,24 @@
+# SOLOV 天眼系統 (Solov Sky Eye System)
+
+以 Google Maps JavaScript API 打造的深色軍事科技風「天眼」介面，預設顯示全台灣衛星影像，
+可追蹤空域飛機並檢視各地監視器節點。
+
+## 功能
+
+- Google Maps 衛星圖（center 23.6978, 120.9605、zoom 8，完整涵蓋全台）
+- 頂部狀態列：連線狀態、圖層模式、即時游標經緯度、台北時間
+- 左側面板：覆蓋範圍、視角、中心座標、縮放等級、鏈路狀態、空中目標、監視節點、系統日誌
+- 飛機標記（可模擬或接 OpenSky / ADS-B Exchange）
+- 監視器節點與 CCTV 影像視窗（可接 TDX / 自建 API）
+- 手機版可收合底部面板
+
+## 使用
+
+1. 開啟 `index.html`，或部署到任意靜態主機。
+2. 將 `CONFIG.googleMapsApiKey` 的 `YOUR_API_KEY` 換成你的 Google Maps JavaScript API Key。
+3. 需要真實航班時，把 `CONFIG.aircraft.provider` 改為 `OPENSKY` 或 `ADSBX` 並填入金鑰。
+4. 需要真實監視器時，把 `CONFIG.cctv.provider` 改為 `TDX` 或 `CUSTOM` 並填入金鑰。
+
+## 技術
+
+純 HTML + CSS + JavaScript，無其他框架依賴。
