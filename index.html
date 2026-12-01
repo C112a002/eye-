@@ -183,6 +183,25 @@
 
     <div class="hud-label"><i class="dot"></i>LIVE // SATELLITE VIEW</div>
 
+    <!-- 直接輸入十進位緯度、經度定位 -->
+    <form id="coordinateSearch" class="coordinate-search" role="search" aria-label="依座標定位">
+      <div class="coordinate-search-label"><span class="coordinate-search-title">座標定位</span><span>十進位 LAT / LNG</span></div>
+      <div class="coordinate-search-controls">
+        <label id="coordinateLatField" class="coordinate-field"><span>LAT</span>
+          <input id="coordinateLat" name="latitude" type="text" inputmode="decimal" maxlength="24"
+            placeholder="23.6978" autocomplete="off" spellcheck="false"
+            enterkeyhint="next" aria-label="緯度 LAT" aria-describedby="coordinateFeedback" aria-invalid="false">
+        </label>
+        <label id="coordinateLngField" class="coordinate-field"><span>LNG</span>
+          <input id="coordinateLng" name="longitude" type="text" inputmode="decimal" maxlength="24"
+            placeholder="120.9605" autocomplete="off" spellcheck="false"
+            enterkeyhint="go" aria-label="經度 LNG" aria-describedby="coordinateFeedback" aria-invalid="false">
+        </label>
+        <button type="submit" aria-label="前往輸入座標">前往</button>
+      </div>
+      <p id="coordinateFeedback" class="coordinate-search-feedback" role="status" aria-live="polite" hidden></p>
+    </form>
+
     <!-- 地圖控制鈕 -->
     <div class="mapbtns" aria-label="地圖操作">
       <button id="zoomIn" type="button" title="放大" aria-label="放大地圖">＋</button>

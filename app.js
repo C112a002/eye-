@@ -94,6 +94,7 @@ let cameraSearchQuery = '';
 let showFavoriteCamerasOnly = false;
 let favoriteCameraIds = readCameraFavorites();
 let userLocationMarker = null;
+let coordinateTargetMarker = null;
 let cameraRefreshInProgress = false;
 let fallbackFullscreen = false;
 let selectedAircraftId = null;
@@ -1266,6 +1267,54 @@ function locateUser(){
   }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
 }
 
+function setCoordinateSearchFeedback(message, isError = false){
+  const feedback = $('coordinateFeedback');
+  feedback.textContent = message;
+  feedback.hidden = !message;
+  feedback.classList.toggle('error',isError);
+}
+
+function searchCoordinates(event){
+  event.preventDefault();
+  const latInput = $('coordinateLat'), lngInput = $('coordinateLng');
+  const rawLat = latInput.value.trim(), rawLng = lngInput.value.trim();
+  const lat = rawLat === '' ? NaN : Number(rawLat);
+  const lng = rawLng === '' ? NaN : Number(rawLng);
+  const invalidLat = !Number.isFinite(lat) || Math.abs(lat)>90;
+  const invalidLng = !Number.isFinite(lng) || Math.abs(lng)>180;
+  latInput.setAttribute('aria-invalid',String(invalidLat));
+  lngInput.setAttribute('aria-invalid',String(invalidLng));
+  $('coordinateLatField').classList.toggle('invalid',invalidLat);
+  $('coordinateLngField').classList.toggle('invalid',invalidLng);
+
+  if (invalidLat || invalidLng){
+    setCoordinateSearchFeedback('請輸入有效座標：緯度 −90 至 90，經度 −180 至 180。',true);
+    (invalidLat ? latInput : lngInput).focus();
+    return;
+  }
+  if (!map){
+    setCoordinateSearchFeedback('地圖尚未載入，請稍後再試。',true);
+    return;
+  }
+
+  const position = {lat,lng};
+  if (!coordinateTargetMarker){
+    coordinateTargetMarker = new google.maps.Marker({
+      map, position, title:`座標定位：${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      zIndex:450,
+      icon:{path:google.maps.SymbolPath.CIRCLE,scale:7,fillColor:'#e3bb63',fillOpacity:1,strokeColor:'#37e5d6',strokeWeight:2}
+    });
+  } else {
+    coordinateTargetMarker.setPosition(position);
+    coordinateTargetMarker.setTitle(`座標定位：${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    coordinateTargetMarker.setMap(map);
+  }
+  map.panTo(position);
+  map.setZoom(Math.max(map.getZoom(),12));
+  setCoordinateSearchFeedback(`已定位：${formatLatLng(lat,lng)}`);
+  addLog(`座標定位：${formatLatLng(lat,lng)}`,'ok');
+}
+
 async function toggleMapFullscreen(){
   const mapwrap = $('mapwrap');
   if (document.fullscreenElement === mapwrap){
@@ -1312,6 +1361,27 @@ function togglePanel(){
 $('panelToggle').onclick = togglePanel;
 $('sheetHandle').onclick = togglePanel;
 setPanelOpen(false);
+$('coordinateSearch').addEventListener('submit',searchCoordinates);
+$('coordinateLat').addEventListener('input',() => {
+  $('coordinateLat').setAttribute('aria-invalid','false');
+  $('coordinateLatField').classList.remove('invalid');
+  setCoordinateSearchFeedback('');
+});
+$('coordinateLat').addEventListener('keydown',event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  $('coordinateLng').focus();
+});
+$('coordinateLng').addEventListener('input',() => {
+  $('coordinateLng').setAttribute('aria-invalid','false');
+  $('coordinateLngField').classList.remove('invalid');
+  setCoordinateSearchFeedback('');
+});
+$('coordinateLng').addEventListener('keydown',event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  $('coordinateSearch').requestSubmit();
+});
 window.addEventListener('resize', () => {
   const open = $('sidepanel').classList.contains('open');
   setPanelOpen(open);
