@@ -11,7 +11,8 @@ const CONFIG = {
     center: { lat: 23.6978, lng: 120.9605 },
     zoom: 8,
     mapTypeId: 'satellite',      // 'satellite' | 'hybrid'
-    minZoom: 6,
+    minZoom: 0,
+    satelliteTrackingZoom: 0,
     maxZoom: 19
   },
 
@@ -113,6 +114,19 @@ let weatherRequestId = 0;
 let weatherLastCenter = null;
 let weatherLastFetchAt = 0;
 let weatherDebounceTimer = 0;
+let satelliteRecords = [];
+let satellitePositions = new Map();
+let satelliteMarkers = new Map();
+let satelliteModule = null;
+let satelliteModulePromise = null;
+let satelliteDataPromise = null;
+let satelliteTrackingActive = false;
+let satelliteTrackingTimer = 0;
+let satelliteLoadFailed = false;
+let satelliteListUpdatedAt = 0;
+let satelliteSearchQuery = '';
+let selectedSatelliteId = null;
+let satelliteInfoOpen = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -281,7 +295,7 @@ function initMap(){
 
   map = new google.maps.Map(el, {
     center: sharedView.center || CONFIG.map.center,
-    zoom: sharedView.zoom || CONFIG.map.zoom,
+    zoom: sharedView.zoom ?? CONFIG.map.zoom,
     mapTypeId: sharedView.mapType || CONFIG.map.mapTypeId,
     minZoom: CONFIG.map.minZoom,
     maxZoom: CONFIG.map.maxZoom,
@@ -294,6 +308,7 @@ function initMap(){
   });
 
   infoWindow = new google.maps.InfoWindow({ maxWidth: 280 });
+  infoWindow.addListener('closeclick', () => { satelliteInfoOpen = false; });
 
   /* 隱藏待命畫面（地圖已就緒） */
   setTimeout(() => $('fallback').classList.add('hide'), 400);
@@ -317,9 +332,13 @@ function initMap(){
     syncView();
     updateCameraMarkers();
     syncEarthquakeMarkers();
+    syncSatelliteTracking();
     scheduleCenterWeather();
   });
-  map.addListener('zoom_changed', syncView);
+  map.addListener('zoom_changed', () => {
+    syncView();
+    syncSatelliteTracking();
+  });
   syncView();
 
   /* --- 自訂控制鈕 --- */
@@ -341,6 +360,10 @@ function initMap(){
     addLog('圖層切換：混合影像');
   };
   $('earthquakeToggle').onclick = toggleEarthquakeLayer;
+  $('satelliteSearch').addEventListener('input', (event) => {
+    satelliteSearchQuery = event.currentTarget.value.trim().toLocaleLowerCase();
+    if (map && satellitePositions.size) renderSatelliteList(map.getCenter());
+  });
   $('shareView').onclick = shareMapView;
   $('earthquakeToggle').setAttribute('aria-pressed', String(earthquakesVisible));
   $('earthquakeToggle').classList.toggle('active', earthquakesVisible);
@@ -369,6 +392,279 @@ function initMap(){
   syncEarthquakeMarkers();
   /* 若機隊資料已存在，補上地圖標記 */
   if (aircraft.length) drawAircraft();
+}
+
+/* ============================================================
+   人造衛星追蹤（只在最低縮放層級載入與推算）
+   ============================================================ */
+const SATELLITE_MODULE_URL = 'https://cdn.jsdelivr.net/npm/satellite.js@7.2.0/+esm';
+const SATELLITE_UPDATE_MS = 2000;
+
+function setSatelliteTag(label, live = false){
+  const tag = $('satelliteTag');
+  tag.textContent = label;
+  tag.classList.toggle('live', live);
+}
+
+function setSatelliteListMessage(message){
+  const list = $('satelliteList');
+  const empty = document.createElement('div');
+  empty.className = 'empty-state';
+  empty.textContent = message;
+  list.replaceChildren(empty);
+}
+
+function loadSatelliteModule(){
+  if (!satelliteModulePromise){
+    satelliteModulePromise = import(SATELLITE_MODULE_URL).then(module => {
+      if (typeof module.json2satrec !== 'function' || typeof module.propagate !== 'function'){
+        throw new Error('satellite_module_api_missing');
+      }
+      satelliteModule = module;
+      return module;
+    });
+  }
+  return satelliteModulePromise;
+}
+
+async function loadSatelliteData(){
+  if (satelliteRecords.length) return satelliteRecords;
+  if (satelliteLoadFailed) throw new Error('satellite_loading_stopped');
+  if (satelliteDataPromise) return satelliteDataPromise;
+
+  satelliteDataPromise = (async () => {
+    await loadSatelliteModule();
+    const response = await fetch('/api/satellites', {
+      headers: { Accept: 'application/json' },
+      cache: 'default'
+    });
+    if (response.status !== 200){
+      throw new Error(`satellite_feed_http_${response.status}`);
+    }
+    const payload = await response.json();
+    if (!Array.isArray(payload)) throw new Error('satellite_feed_invalid');
+
+    const records = [];
+    payload.forEach(omm => {
+      try {
+        const satrec = satelliteModule.json2satrec(omm);
+        const id = String(omm.NORAD_CAT_ID || '');
+        const name = String(omm.OBJECT_NAME || '').trim();
+        if (!id || !name || !satrec) return;
+        records.push({ id, name: name.slice(0, 100), objectId: String(omm.OBJECT_ID || ''), satrec });
+      } catch (_) { /* Skip malformed OMM records; never retry the upstream feed here. */ }
+    });
+    if (!records.length) throw new Error('satellite_feed_empty');
+
+    satelliteRecords = records;
+    $('satelliteStatus').textContent = '軌道推算中';
+    $('satelliteVisibleCount').textContent = `— / ${records.length} 顆`;
+    return records;
+  })().catch(error => {
+    satelliteLoadFailed = true;
+    setSatelliteTag('OFFLINE');
+    $('satelliteStatus').textContent = '載入失敗，已停止重試';
+    $('satelliteVisibleCount').textContent = '無資料';
+    setSatelliteListMessage('衛星資料或推算模組無法載入；此頁面不會自動重試，請稍後重新整理。');
+    addLog('衛星資料載入失敗，已停止自動重試', 'warn');
+    throw error;
+  });
+  return satelliteDataPromise;
+}
+
+function satelliteSymbol(selected){
+  return {
+    path: google.maps.SymbolPath.CIRCLE,
+    scale: selected ? 6 : 3.7,
+    fillColor: selected ? '#e3bb63' : '#37e5d6',
+    fillOpacity: 0.95,
+    strokeColor: '#061319',
+    strokeWeight: selected ? 1.8 : 1.1
+  };
+}
+
+function syncSatelliteTracking(){
+  if (!map) return;
+  const shouldTrack = map.getZoom() <= CONFIG.map.satelliteTrackingZoom;
+  if (shouldTrack === satelliteTrackingActive){
+    if (shouldTrack) updateSatellitePositions();
+    return;
+  }
+
+  satelliteTrackingActive = shouldTrack;
+  if (!shouldTrack){
+    clearInterval(satelliteTrackingTimer);
+    satelliteTrackingTimer = 0;
+    satelliteMarkers.forEach(marker => marker.setMap(null));
+    satelliteMarkers.clear();
+    satellitePositions.clear();
+    if (satelliteInfoOpen){
+      infoWindow.close();
+      satelliteInfoOpen = false;
+    }
+    if (!satelliteLoadFailed){
+      setSatelliteTag('STANDBY');
+      $('satelliteStatus').textContent = '縮至 ZOOM 0 啟動';
+      $('satelliteVisibleCount').textContent = satelliteRecords.length
+        ? `已快取 ${satelliteRecords.length} 顆` : '尚未載入';
+      setSatelliteListMessage('縮小地圖至 ZOOM 0，即可啟動全球衛星追蹤。');
+    }
+    return;
+  }
+
+  if (satelliteLoadFailed) return;
+  setSatelliteTag('LOADING', true);
+  $('satelliteStatus').textContent = '載入軌道資料…';
+  $('satelliteVisibleCount').textContent = '等待資料';
+  setSatelliteListMessage('正在取得軌道資料並計算位置…');
+  satelliteTrackingTimer = window.setInterval(updateSatellitePositions, SATELLITE_UPDATE_MS);
+  loadSatelliteData().then(() => {
+    if (satelliteTrackingActive) updateSatellitePositions();
+  }).catch(() => { /* The visible panel reports the stopped request. */ });
+}
+
+function updateSatellitePositions(){
+  if (!map || !satelliteTrackingActive || !satelliteModule || !satelliteRecords.length) return;
+  const bounds = map.getBounds();
+  const center = map.getCenter();
+  if (!bounds || !center) return;
+
+  const now = new Date();
+  const gmst = satelliteModule.gstime(now);
+  const nextPositions = new Map();
+  const visible = [];
+  const visibleIds = new Set();
+  satelliteRecords.forEach(record => {
+    try {
+      const pv = satelliteModule.propagate(record.satrec, now);
+      if (!pv || !pv.position || !Number.isFinite(pv.position.x)) return;
+      const geodetic = satelliteModule.eciToGeodetic(pv.position, gmst);
+      const lat = satelliteModule.degreesLat(geodetic.latitude);
+      const lng = satelliteModule.degreesLong(geodetic.longitude);
+      const altitudeKm = geodetic.height;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(altitudeKm) || altitudeKm <= 0) return;
+
+      const position = { lat, lng };
+      const state = { ...record, position, altitudeKm };
+      nextPositions.set(record.id, state);
+      if (!bounds.contains(position)) return;
+      visible.push(state);
+      visibleIds.add(record.id);
+
+      let marker = satelliteMarkers.get(record.id);
+      if (!marker){
+        marker = new google.maps.Marker({
+          map, position, icon: satelliteSymbol(record.id === selectedSatelliteId),
+          title: `${record.name} · NORAD ${record.id}`, zIndex: 100, optimized: true
+        });
+        marker.addListener('click', () => selectSatellite(record.id));
+        satelliteMarkers.set(record.id, marker);
+      } else {
+        marker.setMap(map);
+        marker.setPosition(position);
+        marker.setIcon(satelliteSymbol(record.id === selectedSatelliteId));
+      }
+      if (record.id === selectedSatelliteId && satelliteInfoOpen){
+        infoWindow.setPosition(position);
+        infoWindow.setContent(satelliteInfoContent(state, now));
+      }
+    } catch (_) { /* One invalid or decayed orbit must not stop the remaining tracks. */ }
+  });
+
+  satelliteMarkers.forEach((marker, id) => {
+    if (!visibleIds.has(id)){
+      marker.setMap(null);
+      satelliteMarkers.delete(id);
+    }
+  });
+  satellitePositions = nextPositions;
+  $('satelliteStatus').textContent = visible.length ? '軌道推算中' : '視窗內無目標';
+  $('satelliteVisibleCount').textContent = `${visible.length} / ${satelliteRecords.length} 顆`;
+  $('satellitePositionTime').textContent = now.toLocaleTimeString('zh-TW', {
+    hour12: false, timeZone: 'Asia/Taipei'
+  });
+  setSatelliteTag('TRACKING', true);
+
+  if (now.getTime() - satelliteListUpdatedAt >= 10000){
+    renderSatelliteList(center);
+    satelliteListUpdatedAt = now.getTime();
+  }
+}
+
+function renderSatelliteList(center){
+  const list = $('satelliteList');
+  const scrollTop = list.scrollTop;
+  const lat0 = center.lat() * Math.PI / 180;
+  const query = satelliteSearchQuery;
+  const nearest = Array.from(satellitePositions.values()).filter(state =>
+    !query || `${state.name} ${state.id} ${state.objectId}`.toLocaleLowerCase().includes(query)
+  ).sort((a,b) => {
+    const da = (a.position.lat-center.lat()) ** 2 + ((a.position.lng-center.lng()) * Math.cos(lat0)) ** 2;
+    const db = (b.position.lat-center.lat()) ** 2 + ((b.position.lng-center.lng()) * Math.cos(lat0)) ** 2;
+    return da - db;
+  }).slice(0, query ? 20 : 8);
+
+  if (!nearest.length){
+    setSatelliteListMessage(query ? '找不到相符的名稱、NORAD 編號或軌道識別碼。' : '目前沒有可推算的衛星；拖曳地圖可查看其他區域。');
+    return;
+  }
+  list.replaceChildren();
+  nearest.forEach(state => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `item satellite-item${state.id === selectedSatelliteId ? ' active' : ''}`;
+    button.setAttribute('aria-label', `追蹤 ${state.name}，NORAD ${state.id}`);
+    const top = document.createElement('span');
+    top.className = 'top-line';
+    const name = document.createElement('span');
+    name.className = 'code satellite-name';
+    name.textContent = state.name;
+    const id = document.createElement('span');
+    id.className = 'type';
+    id.textContent = `NORAD ${state.id}`;
+    top.append(name, id);
+    const sub = document.createElement('span');
+    sub.className = 'sub';
+    const coordinates = document.createElement('span');
+    coordinates.textContent = `${state.position.lat.toFixed(2)}, ${state.position.lng.toFixed(2)}`;
+    const altitude = document.createElement('span');
+    altitude.className = 'hi';
+    altitude.textContent = `高度 ${state.altitudeKm.toFixed(0)} km`;
+    sub.append(coordinates, altitude);
+    button.append(top, sub);
+    button.addEventListener('click', () => selectSatellite(state.id));
+    list.appendChild(button);
+  });
+  list.scrollTop = scrollTop;
+}
+
+function selectSatellite(id){
+  const state = satellitePositions.get(String(id));
+  if (!state || !map) return;
+  selectedSatelliteId = state.id;
+  map.panTo(state.position);
+  if (window.matchMedia('(max-width: 900px)').matches) setPanelOpen(false);
+  showSatelliteInfo(state);
+  renderSatelliteList(map.getCenter());
+  updateSatellitePositions();
+}
+
+function satelliteInfoContent(state, at = new Date()){
+  return `<div class="iw"><h4>人造衛星 · 軌道推算</h4>
+    <div class="r"><span>目標</span><span>${escapeHtml(state.name)}</span></div>
+    <div class="r"><span>NORAD 編號</span><span>${escapeHtml(state.id)}</span></div>
+    <div class="r"><span>高度</span><span>${state.altitudeKm.toFixed(1)} km</span></div>
+    <div class="r"><span>地面投影</span><span>${state.position.lat.toFixed(3)}, ${state.position.lng.toFixed(3)}</span></div>
+    <div class="r"><span>推算時間</span><span>${at.toLocaleTimeString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'})}</span></div>
+    <div class="note">位置由軌道元素推算，並非即時遙測資料。</div></div>`;
+}
+
+function showSatelliteInfo(state){
+  if (!map || !infoWindow) return;
+  satelliteInfoOpen = true;
+  infoWindow.setContent(satelliteInfoContent(state));
+  infoWindow.setPosition(state.position);
+  infoWindow.open({ map });
 }
 
 /** 更新頂部連線狀態 */
@@ -527,6 +823,7 @@ function openAircraftInfo(a){
   if (!map || !infoWindow) return;
   const marker = aircraftMarkers.get(a.id);
   if (!marker) return;
+  satelliteInfoOpen = false;
   infoWindow.setContent(`
     <div class="iw">
       <h4>${a.cs} · ${a.type}</h4>
@@ -959,6 +1256,7 @@ function selectEarthquake(id){
 
 function showEarthquakeInfo(event){
   if (!map || !infoWindow) return;
+  satelliteInfoOpen = false;
   const localTime = event.time ? new Date(event.time).toLocaleString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'}) : '未知';
   infoWindow.setContent(`<div class="iw"><h4>地震事件 · USGS</h4>
     <div class="r"><span>規模</span><span>M ${event.mag.toFixed(1)}</span></div>

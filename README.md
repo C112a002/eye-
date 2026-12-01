@@ -19,6 +19,7 @@ https://solov-sky-eye.pages.dev/
 - 參考 [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) 的分層資料探索概念，新增 USGS 全球地震圖層、地震規模篩選與事件清單
 - 中心天氣快照：地圖中心移動後查詢 Open-Meteo 氣溫、體感、濕度與風況；中心小幅移動時節流，並提供手動更新
 - 分享目前地圖中心、縮放、衛星／混合模式與地震圖層狀態，可透過系統分享或複製連結
+- 地圖縮放至全球視角的最小等級 ZOOM 0 時，載入 CelesTrak VISUAL 軌道元素並以 SGP4 每 2 秒更新衛星地面投影；可按名稱或 NORAD 編號搜尋並定位目標，離開最低縮放時停止推算並隱藏標記
 - 公開資訊可能延遲或不完整；天氣快照不是氣象警報，地震與天氣資料只供參考，不適合緊急應變或導航
 
 ## 使用
@@ -32,15 +33,16 @@ https://solov-sky-eye.pages.dev/
 7. 自訂監視器清單可將 `CONFIG.cctv.provider` 改為 `CUSTOM` 並設定 API URL。
 8. 地震資料來自 USGS GeoJSON M2.5+ 過去 24 小時 feed；資料由 USGS 提供並約每分鐘更新。
 9. 中心天氣由 [Open-Meteo Forecast API](https://open-meteo.com/en/docs) 提供，使用目前地圖中心座標；移動地圖後以節流方式查詢，也可手動刷新。
+10. `/api/satellites` Pages Function 代理 CelesTrak VISUAL OMM JSON；邊緣與瀏覽器快取至少兩小時，符合 [CelesTrak GP 使用政策](https://celestrak.org/usage-policy.php) 的更新間隔要求。衛星位置由 [satellite.js 7.2.0](https://github.com/shashwatak/satellite-js) 的 SGP4 推算，並非即時遙測或精密導航資料；格式參考 [CelesTrak GP 欄位文件](https://celestrak.org/NORAD/documentation/gp-data-formats.php)。
 
 ## 檔案結構
 
 - `index.html`：頁面結構與外部 CSS／JavaScript 的載入入口。
 - `styles.css`：介面版面、深色主題、地圖 HUD 與手機版樣式。
-- `app.js`：Google Maps、TDX 攝影機、飛機標記與互動邏輯。
+- `app.js`：Google Maps、TDX 攝影機、飛機標記、人造衛星軌道推算與互動邏輯。
 - `assets/solov-icon.jpg`：使用者提供的天眼系統品牌圖標。
 - `favicon.ico`、`apple-touch-icon.png`：瀏覽器分頁與 iOS 主畫面圖標。
-- `functions/api/`：Cloudflare Pages API Functions 與伺服器端設定代理。
+- `functions/api/`：Cloudflare Pages API Functions、伺服器端設定代理及快取的衛星軌道資料代理。
 
 ## 技術
 

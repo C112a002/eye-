@@ -125,6 +125,22 @@
       <p class="data-note">USGS 全球 M2.5+ · 約每分鐘更新 · <a href="https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php" target="_blank" rel="noopener noreferrer">資料來源</a></p>
     </section>
 
+    <!-- 最低地圖縮放層級啟動的人造衛星軌道追蹤 -->
+    <section class="card">
+      <h2>人造衛星 <span class="tag" id="satelliteTag">STANDBY</span></h2>
+      <div class="row"><span class="k">追蹤狀態</span><span class="v" id="satelliteStatus">縮至 ZOOM 0 啟動</span></div>
+      <div class="row"><span class="k">視窗內 / 資料庫</span><span class="v" id="satelliteVisibleCount">尚未載入</span></div>
+      <div class="row"><span class="k">位置推算時間</span><span class="v" id="satellitePositionTime">—</span></div>
+      <div class="camera-searchbar satellite-searchbar">
+        <label class="sr-only" for="satelliteSearch">搜尋衛星名稱或編號</label>
+        <input id="satelliteSearch" type="search" placeholder="搜尋名稱或 NORAD 編號…" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div class="list satellite-list" id="satelliteList" aria-live="polite">
+        <div class="empty-state">縮小地圖至 ZOOM 0，即可啟動全球衛星追蹤。</div>
+      </div>
+      <p class="data-note">CelesTrak VISUAL 軌道元素 · 每 2 小時快取 · 每 2 秒推算位置，非即時遙測。<a href="https://celestrak.org/NORAD/documentation/gp-data-formats.php" target="_blank" rel="noopener noreferrer">資料格式</a> · <a href="https://celestrak.org/usage-policy.php" target="_blank" rel="noopener noreferrer">使用政策</a></p>
+    </section>
+
     <!-- 空中目標 -->
     <section class="card">
       <h2>空中目標 <span class="tag" id="acTag">AIRCRAFT</span></h2>

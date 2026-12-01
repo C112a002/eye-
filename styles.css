@@ -382,6 +382,18 @@ body::after{
 .list-more:hover{ border-color:var(--cyan); background:rgba(55,229,214,.08); }
 .data-note{ margin:6px 0 0; color:var(--muted); font-size:9px; line-height:1.5; }
 .data-note a{ color:var(--cyan-dim); text-decoration:underline; text-underline-offset:2px; }
+.satellite-list{ max-height:220px; margin-top:6px; }
+.satellite-item{
+  width:100%; min-height:44px; padding:7px 8px;
+  color:var(--text); text-align:left;
+  border:0; border-left:2px solid transparent;
+  font:inherit;
+}
+.satellite-item:focus-visible{ outline:2px solid var(--cyan); outline-offset:1px; }
+.satellite-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.satellite-item .sub{ justify-content:space-between; gap:6px; }
+.satellite-item .sub span:first-child{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.satellite-item:active{ background:rgba(55,229,214,.14); }
 .quake-tools{ align-items:center; margin-top:7px; }
 .quake-tools select{
   flex:1 1 auto; min-width:0; min-height:36px; padding:0 8px;
@@ -855,6 +867,7 @@ body.map-fullscreen #topbar, body.map-fullscreen #sidepanel{ visibility:hidden; 
   .camera-star{ width:40px; min-height:40px; font-size:18px; }
   .camera-select{ min-height:44px; }
   .camera-item{ min-height:54px; padding:8px; }
+  .satellite-item{ min-height:48px; padding:8px; }
   .list-more{ min-height:44px; }
   .item:hover{ background:rgba(255,255,255,.02); }
   .item:active{ background:rgba(55,229,214,.14); }
