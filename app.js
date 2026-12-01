@@ -99,8 +99,43 @@ let fallbackFullscreen = false;
 let selectedAircraftId = null;
 let selectedCameraId = null;
 let tickCount = 0;
+let earthquakes = [];
+let earthquakeMarkers = new Map();
+let earthquakesVisible = false;
+let earthquakeMagnitudeFilter = '2.5';
+let earthquakeRefreshInProgress = false;
+let earthquakeUpdatedAt = 0;
+let earthquakeRequestController = null;
+let earthquakeRequestId = 0;
+let weatherRequestController = null;
+let weatherRequestId = 0;
+let weatherLastCenter = null;
+let weatherLastFetchAt = 0;
+let weatherDebounceTimer = 0;
 
 const $ = (id) => document.getElementById(id);
+
+function readSharedView(){
+  const params = new URLSearchParams(window.location.search);
+  const rawLat = params.get('lat'), rawLng = params.get('lng'), rawZoom = params.get('z');
+  const lat = rawLat !== null && rawLat.trim() !== '' ? Number(rawLat) : NaN;
+  const lng = rawLng !== null && rawLng.trim() !== '' ? Number(rawLng) : NaN;
+  const zoom = rawZoom !== null && rawZoom.trim() !== '' ? Number(rawZoom) : NaN;
+  const mapType = params.get('map');
+  const quakeMag = params.get('qmag');
+  return {
+    center: Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180
+      ? { lat, lng } : null,
+    zoom: Number.isFinite(zoom) ? Math.max(CONFIG.map.minZoom, Math.min(CONFIG.map.maxZoom, Math.round(zoom))) : null,
+    mapType: mapType === 'hybrid' || mapType === 'satellite' ? mapType : null,
+    earthquakes: params.get('quake') === '1',
+    quakeMag: ['2.5', '4.5', 'significant'].includes(quakeMag) ? quakeMag : null
+  };
+}
+
+const sharedView = readSharedView();
+earthquakesVisible = sharedView.earthquakes;
+earthquakeMagnitudeFilter = sharedView.quakeMag || '2.5';
 
 /* ============================================================
    工具函式
@@ -244,9 +279,9 @@ function initMap(){
   const el = $('map');
 
   map = new google.maps.Map(el, {
-    center: CONFIG.map.center,          // 台灣中心 23.6978, 120.9605
-    zoom: CONFIG.map.zoom,              // 預設縮放 8（完整涵蓋全台）
-    mapTypeId: CONFIG.map.mapTypeId,    // 預設衛星圖 satellite
+    center: sharedView.center || CONFIG.map.center,
+    zoom: sharedView.zoom || CONFIG.map.zoom,
+    mapTypeId: sharedView.mapType || CONFIG.map.mapTypeId,
     minZoom: CONFIG.map.minZoom,
     maxZoom: CONFIG.map.maxZoom,
     disableDefaultUI: true,             // 關閉預設 UI，改用自訂 HUD 按鈕
@@ -280,6 +315,8 @@ function initMap(){
   map.addListener('idle', () => {
     syncView();
     updateCameraMarkers();
+    syncEarthquakeMarkers();
+    scheduleCenterWeather();
   });
   map.addListener('zoom_changed', syncView);
   syncView();
@@ -302,6 +339,15 @@ function initMap(){
     $('modeStatus').textContent = '混合 HYBRID';
     addLog('圖層切換：混合影像');
   };
+  $('earthquakeToggle').onclick = toggleEarthquakeLayer;
+  $('shareView').onclick = shareMapView;
+  $('earthquakeToggle').setAttribute('aria-pressed', String(earthquakesVisible));
+  $('earthquakeToggle').classList.toggle('active', earthquakesVisible);
+  $('earthquakeToggle').textContent = earthquakesVisible ? '隱藏地震' : '顯示地震';
+  $('quakeMagnitude').value = earthquakeMagnitudeFilter;
+  $('btnSat').classList.toggle('active', map.getMapTypeId() === 'satellite');
+  $('btnHyb').classList.toggle('active', map.getMapTypeId() === 'hybrid');
+  if (map.getMapTypeId() === 'hybrid') $('modeStatus').textContent = '混合 HYBRID';
   $('homeMap').onclick = () => {
     map.panTo(CONFIG.map.center);
     map.setZoom(CONFIG.map.zoom);
@@ -318,6 +364,8 @@ function initMap(){
 
   /* 繪製監視器節點 */
   renderCameras();
+  renderEarthquakeList();
+  syncEarthquakeMarkers();
   /* 若機隊資料已存在，補上地圖標記 */
   if (aircraft.length) drawAircraft();
 }
@@ -746,6 +794,252 @@ function updateCameraMarkers(){
   });
 }
 
+const EARTHQUAKE_FEEDS = {
+  '2.5': 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson',
+  '4.5': 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson',
+  significant: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_day.geojson'
+};
+const MAX_VISIBLE_EARTHQUAKE_MARKERS = 400;
+
+async function fetchEarthquakes(forceRefresh = false){
+  earthquakeRequestController?.abort();
+  const controller = new AbortController();
+  earthquakeRequestController = controller;
+  const requestId = ++earthquakeRequestId;
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  $('quakeTag').textContent = '載入中';
+  try {
+    const response = await fetch(EARTHQUAKE_FEEDS[earthquakeMagnitudeFilter], {
+      cache:forceRefresh ? 'no-store' : 'default', signal:controller.signal,
+      headers:{ Accept:'application/geo+json, application/json' }
+    });
+    if (!response.ok) throw new Error(`USGS HTTP ${response.status}`);
+    const payload = await response.json();
+    if (!Array.isArray(payload.features)) throw new Error('Invalid USGS GeoJSON');
+    if (requestId !== earthquakeRequestId) return;
+    earthquakes = payload.features.map(feature => {
+      const coordinates = feature?.geometry?.coordinates;
+      const properties = feature?.properties || {};
+      const lng = Number(coordinates?.[0]), lat = Number(coordinates?.[1]);
+      const mag = Number(properties.mag);
+      if (!feature?.id || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180 || !Number.isFinite(mag)) return null;
+      let detailUrl = 'https://earthquake.usgs.gov/';
+      try {
+        const candidate = new URL(String(properties.url || ''));
+        if (candidate.protocol === 'https:' && candidate.hostname === 'earthquake.usgs.gov') detailUrl = candidate.href;
+      } catch (_) {}
+      return { id:String(feature.id).slice(0,120), lat, lng, depth:Number(coordinates[2]) || 0, mag,
+        place:String(properties.place || '位置未提供').slice(0,240), time:Number(properties.time) || 0,
+        sig:Number(properties.sig) || 0, url:detailUrl };
+    }).filter(Boolean).sort((a,b) => b.time-a.time);
+    earthquakeUpdatedAt = Date.now();
+    $('quakeTag').textContent = 'USGS';
+    $('quakeUpdated').textContent = new Date(earthquakeUpdatedAt).toLocaleTimeString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'});
+    renderEarthquakeList();
+    syncEarthquakeMarkers();
+    addLog(`USGS 地震資料更新：${earthquakes.length} 筆`, 'ok');
+  } catch (error) {
+    if (requestId !== earthquakeRequestId || error.name === 'AbortError' && earthquakeRequestController !== controller) return;
+    $('quakeTag').textContent = earthquakes.length ? '快取' : '離線';
+    $('quakeCount').textContent = earthquakes.length ? `${earthquakes.length} 筆 · 上次資料` : '暫時無法取得';
+    $('earthquakeList').innerHTML = earthquakes.length
+      ? '<div class="empty-state">更新失敗，仍保留上次成功資料。</div>'
+      : '<div class="empty-state">USGS 資料暫時無法載入。</div>';
+    addLog('USGS 地震資料暫時無法更新', 'warn');
+  } finally {
+    clearTimeout(timeout);
+    if (requestId === earthquakeRequestId) earthquakeRequestController = null;
+  }
+}
+
+function renderEarthquakeList(){
+  $('quakeCount').textContent = `${earthquakes.length} 筆`;
+  if (!earthquakes.length){
+    $('earthquakeList').innerHTML = '<div class="empty-state">目前沒有符合此篩選的事件。</div>';
+    return;
+  }
+  $('earthquakeList').innerHTML = earthquakes.slice(0,8).map(event => `
+    <button class="item quake-item" type="button" data-quake="${escapeHtml(event.id)}" aria-label="查看規模 ${event.mag.toFixed(1)} 地震：${escapeHtml(event.place)}">
+      <span class="top-line"><span class="quake-mag">M ${event.mag.toFixed(1)}</span><span class="quake-place">${escapeHtml(event.place)}</span></span>
+      <span class="sub"><span>${event.time ? new Date(event.time).toLocaleString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'}) : '時間未提供'}</span><span class="quake-meta">深度 ${event.depth.toFixed(0)} km</span></span>
+    </button>
+  `).join('');
+  $('earthquakeList').querySelectorAll('[data-quake]').forEach(button => {
+    button.onclick = () => selectEarthquake(button.dataset.quake);
+  });
+}
+
+function earthquakeMarkerIcon(event){
+  const color = event.mag >= 6 ? '#ff5468' : event.mag >= 4.5 ? '#ff9654' : '#e3bb63';
+  return { path:google.maps.SymbolPath.CIRCLE, scale:Math.min(15,4+event.mag*1.45),
+    fillColor:color, fillOpacity:.86, strokeColor:'#101820', strokeWeight:1.5 };
+}
+
+function syncEarthquakeMarkers(){
+  if (!map) return;
+  if (!earthquakesVisible){
+    earthquakeMarkers.forEach(marker => marker.setMap(null));
+    return;
+  }
+  const bounds = map.getBounds();
+  if (!bounds) return;
+  let visible = earthquakes.filter(event => bounds.contains({lat:event.lat,lng:event.lng}));
+  if (visible.length > MAX_VISIBLE_EARTHQUAKE_MARKERS){
+    visible = visible.slice().sort((a,b) => b.sig-a.sig || b.mag-a.mag).slice(0,MAX_VISIBLE_EARTHQUAKE_MARKERS);
+  }
+  const ids = new Set(visible.map(event => event.id));
+  earthquakeMarkers.forEach((marker,id) => {
+    if (!ids.has(id)){ marker.setMap(null); earthquakeMarkers.delete(id); }
+  });
+  visible.forEach(event => {
+    let marker = earthquakeMarkers.get(event.id);
+    if (!marker){
+      marker = new google.maps.Marker({map,position:{lat:event.lat,lng:event.lng},icon:earthquakeMarkerIcon(event),
+        title:`M ${event.mag.toFixed(1)} · ${event.place}`,zIndex:80,optimized:true});
+      marker.addListener('click', () => showEarthquakeInfo(event));
+      earthquakeMarkers.set(event.id,marker);
+    } else {
+      marker.setMap(map);
+      marker.setPosition({lat:event.lat,lng:event.lng});
+      marker.setIcon(earthquakeMarkerIcon(event));
+    }
+  });
+}
+
+function toggleEarthquakeLayer(){
+  earthquakesVisible = !earthquakesVisible;
+  $('earthquakeToggle').setAttribute('aria-pressed',String(earthquakesVisible));
+  $('earthquakeToggle').classList.toggle('active',earthquakesVisible);
+  $('earthquakeToggle').textContent = earthquakesVisible ? '隱藏地震' : '顯示地震';
+  syncEarthquakeMarkers();
+  addLog(earthquakesVisible ? '地震事件圖層已開啟' : '地震事件圖層已關閉');
+}
+
+async function shareMapView(){
+  if (!map) return;
+  const center = map.getCenter();
+  const url = new URL(window.location.href);
+  url.searchParams.set('lat',center.lat().toFixed(5));
+  url.searchParams.set('lng',center.lng().toFixed(5));
+  url.searchParams.set('z',String(map.getZoom()));
+  url.searchParams.set('map',map.getMapTypeId() === 'hybrid' ? 'hybrid' : 'satellite');
+  url.searchParams.set('quake',earthquakesVisible ? '1' : '0');
+  url.searchParams.set('qmag',earthquakeMagnitudeFilter);
+  const shareUrl = url.toString();
+  try {
+    if (navigator.share){
+      await navigator.share({title:'索洛夫天眼｜地圖視角',text:'分享索洛夫天眼地圖視角',url:shareUrl});
+      addLog('已開啟系統分享面板','ok');
+      return;
+    }
+    if (navigator.clipboard?.writeText){
+      await navigator.clipboard.writeText(shareUrl);
+      addLog('地圖視角連結已複製','ok');
+      return;
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+  }
+  window.prompt('複製以下地圖視角連結：',shareUrl);
+}
+
+function selectEarthquake(id){
+  const event = earthquakes.find(item => item.id === id);
+  if (!event || !map) return;
+  earthquakesVisible = true;
+  $('earthquakeToggle').setAttribute('aria-pressed','true');
+  $('earthquakeToggle').classList.add('active');
+  $('earthquakeToggle').textContent = '隱藏地震';
+  if (window.matchMedia('(max-width: 900px)').matches) setPanelOpen(false);
+  map.panTo({lat:event.lat,lng:event.lng});
+  map.setZoom(Math.max(map.getZoom(),10));
+  showEarthquakeInfo(event);
+}
+
+function showEarthquakeInfo(event){
+  if (!map || !infoWindow) return;
+  const localTime = event.time ? new Date(event.time).toLocaleString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'}) : '未知';
+  infoWindow.setContent(`<div class="iw"><h4>地震事件 · USGS</h4>
+    <div class="r"><span>規模</span><span>M ${event.mag.toFixed(1)}</span></div>
+    <div class="r"><span>位置</span><span>${escapeHtml(event.place)}</span></div>
+    <div class="r"><span>深度</span><span>${event.depth.toFixed(1)} km</span></div>
+    <div class="r"><span>時間</span><span>${escapeHtml(localTime)}</span></div>
+    <div class="r"><span>座標</span><span>${event.lat.toFixed(3)}, ${event.lng.toFixed(3)}</span></div>
+    <div class="note"><a href="${escapeHtml(event.url)}" target="_blank" rel="noopener noreferrer">開啟 USGS 事件詳情</a> · 資料可能延遲</div></div>`);
+  infoWindow.setPosition({lat:event.lat,lng:event.lng});
+  infoWindow.open({map});
+}
+
+const WEATHER_LABELS = {
+  0:'晴朗',1:'大致晴朗',2:'局部多雲',3:'陰天',45:'有霧',48:'霧凇',
+  51:'毛毛雨',53:'毛毛雨',55:'強毛毛雨',56:'凍毛毛雨',57:'凍毛毛雨',
+  61:'小雨',63:'中雨',65:'大雨',66:'凍雨',67:'強凍雨',71:'小雪',73:'中雪',75:'大雪',77:'雪粒',
+  80:'陣雨',81:'中度陣雨',82:'強陣雨',85:'陣雪',86:'強陣雪',95:'雷雨',96:'雷雨伴冰雹',99:'強雷雨伴冰雹'
+};
+
+function scheduleCenterWeather(forceRefresh = false){
+  if (!map) return;
+  const center = map.getCenter();
+  const point = {lat:center.lat(),lng:center.lng()};
+  clearTimeout(weatherDebounceTimer);
+  weatherDebounceTimer = setTimeout(() => fetchCenterWeather(point,forceRefresh), forceRefresh ? 0 : 850);
+}
+
+async function fetchCenterWeather(point, forceRefresh = false){
+  const lat = Number(point?.lat), lng = Number(point?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180) return;
+  const nearPrevious = weatherLastCenter && Math.abs(weatherLastCenter.lat-lat)<.15 && Math.abs(weatherLastCenter.lng-lng)<.15;
+  if (!forceRefresh && nearPrevious && Date.now()-weatherLastFetchAt<15*60*1000) return;
+
+  weatherRequestController?.abort();
+  const controller = new AbortController();
+  weatherRequestController = controller;
+  const requestId = ++weatherRequestId;
+  const timeout = setTimeout(() => controller.abort(),15000);
+  const refreshButton = $('refreshWeather');
+  refreshButton.setAttribute('aria-busy','true');
+  try {
+    const params = new URLSearchParams({
+      latitude:lat.toFixed(4), longitude:lng.toFixed(4),
+      current:'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m',
+      timezone:'Asia/Taipei', wind_speed_unit:'kmh'
+    });
+    const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`,{cache:'no-store',signal:controller.signal});
+    if (!response.ok) throw new Error(`Open-Meteo HTTP ${response.status}`);
+    const payload = await response.json();
+    const current = payload?.current;
+    if (requestId !== weatherRequestId) return;
+    if (!current) throw new Error('Invalid Open-Meteo response');
+    const number = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
+    const temp = number(current.temperature_2m), feels = number(current.apparent_temperature);
+    if (temp === null) throw new Error('Invalid Open-Meteo response');
+    const humidity = number(current.relative_humidity_2m), wind = number(current.wind_speed_10m);
+    const direction = number(current.wind_direction_10m), code = number(current.weather_code);
+    const headings = ['北','東北','東','東南','南','西南','西','西北'];
+    $('weatherTemp').textContent = `${temp.toFixed(1)}°C${feels === null ? '' : ` · 體感 ${feels.toFixed(1)}°`}`;
+    $('weatherStatus').textContent = `${WEATHER_LABELS[code] || '天候未知'}${humidity === null ? '' : ` · 濕度 ${humidity}%`}`;
+    $('weatherWind').textContent = `${direction === null ? '—' : headings[Math.round(direction/45)%8]+'風'}${wind === null ? '' : ` · ${wind.toFixed(0)} km/h`}`;
+    const resultLat = number(payload.latitude), resultLng = number(payload.longitude);
+    $('weatherCoord').textContent = `${(resultLat ?? lat).toFixed(2)}, ${(resultLng ?? lng).toFixed(2)}`;
+    weatherLastCenter = {lat,lng};
+    weatherLastFetchAt = Date.now();
+  } catch (error) {
+    if (requestId !== weatherRequestId || error.name === 'AbortError' && weatherRequestController !== controller) return;
+    if (!weatherLastCenter){
+      $('weatherTemp').textContent = '暫不可用';
+      $('weatherStatus').textContent = '請稍後重試';
+      $('weatherWind').textContent = '—';
+      $('weatherCoord').textContent = `${lat.toFixed(2)}, ${lng.toFixed(2)}`;
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (requestId === weatherRequestId){
+      weatherRequestController = null;
+      refreshButton.removeAttribute('aria-busy');
+    }
+  }
+}
+
 /** 選取監視器：移動地圖 + 開啟影像視窗 */
 function selectCamera(id){
   const cam = CONFIG.cctv.cameras.find(c => c.id === id);
@@ -1038,6 +1332,14 @@ $('cameraLoadMore').onclick = () => {
   cameraListLimit += CAMERA_LIST_PAGE_SIZE;
   renderCameraList();
 };
+$('refreshQuakes').onclick = () => fetchEarthquakes(true);
+$('quakeMagnitude').addEventListener('change', event => {
+  earthquakeMagnitudeFilter = ['2.5','4.5','significant'].includes(event.target.value) ? event.target.value : '2.5';
+  fetchEarthquakes(true);
+});
+$('refreshWeather').onclick = () => map
+  ? scheduleCenterWeather(true)
+  : fetchCenterWeather(sharedView.center || CONFIG.map.center,true);
 $('refreshCameras').onclick = async () => {
   if (cameraRefreshInProgress) return;
   cameraRefreshInProgress = true;
@@ -1086,6 +1388,11 @@ $('mapwrap').addEventListener('mousemove', (e) => {
   // 監視器清單先渲染（地圖未就緒時只顯示面板）
   $('camCount').textContent = CONFIG.cctv.cameras.length;
   renderCameras();
+
+  // 地震資料不依賴 Google Maps，可在地圖載入前先取得。
+  fetchEarthquakes();
+  // 即使地圖金鑰缺失或地圖載入較慢，也先以台灣預設／分享中心載入天氣。
+  fetchCenterWeather(sharedView.center || CONFIG.map.center);
 
   // 啟動空中目標追蹤（地圖未就緒時仍會更新面板清單）
   startAircraftTracking();

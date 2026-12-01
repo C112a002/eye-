@@ -97,6 +97,34 @@
       <div class="row"><span class="k">資料延遲</span><span class="v" id="latency">128 ms</span></div>
     </section>
 
+    <!-- 中心天氣快照 -->
+    <section class="card">
+      <h2>中心天氣 <span class="camera-tools"><button id="refreshWeather" class="mini-action" type="button" title="重新查詢地圖中心天氣" aria-label="重新查詢地圖中心天氣">↻</button><span class="tag">OPEN-METEO</span></span></h2>
+      <div class="row"><span class="k">氣溫 / 體感</span><span class="v gold" id="weatherTemp">載入中…</span></div>
+      <div class="row"><span class="k">天候 / 濕度</span><span class="v" id="weatherStatus">等待資料</span></div>
+      <div class="row"><span class="k">風向 / 風速</span><span class="v" id="weatherWind">—</span></div>
+      <div class="row"><span class="k">資料位置</span><span class="v" id="weatherCoord">—</span></div>
+      <p class="data-note">模型即時估值，非氣象警報 · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>
+    </section>
+
+    <!-- 公開地震事件圖層 -->
+    <section class="card">
+      <h2>地震活動 <span class="camera-tools"><button id="refreshQuakes" class="mini-action" type="button" title="重新載入地震資料" aria-label="重新載入地震資料">↻</button><span class="tag" id="quakeTag">USGS</span></span></h2>
+      <div class="row"><span class="k">過去 24 小時</span><span class="v gold" id="quakeCount">載入中…</span></div>
+      <div class="row"><span class="k">最新資料</span><span class="v" id="quakeUpdated">—</span></div>
+      <div class="camera-searchbar quake-tools">
+        <label class="sr-only" for="quakeMagnitude">地震規模篩選</label>
+        <select id="quakeMagnitude" aria-label="地震規模篩選">
+          <option value="2.5">規模 M2.5+</option>
+          <option value="4.5">規模 M4.5+</option>
+          <option value="significant">顯著地震</option>
+        </select>
+        <button id="earthquakeToggle" class="mini-action" type="button" aria-pressed="false" title="切換地震地圖圖層">顯示地震</button>
+      </div>
+      <div class="list event-list" id="earthquakeList" aria-live="polite"></div>
+      <p class="data-note">USGS 全球 M2.5+ · 約每分鐘更新 · <a href="https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php" target="_blank" rel="noopener noreferrer">資料來源</a></p>
+    </section>
+
     <!-- 空中目標 -->
     <section class="card">
       <h2>空中目標 <span class="tag" id="acTag">AIRCRAFT</span></h2>
@@ -165,6 +193,7 @@
       <button id="homeMap" class="map-action" type="button" title="回到台灣全景" aria-label="回到台灣全景">⌂</button>
       <button id="locateMe" class="map-action" type="button" title="定位我的位置" aria-label="定位我的位置">◎</button>
       <button id="toggleFullscreen" class="map-action" type="button" title="切換全螢幕地圖" aria-label="切換全螢幕地圖" aria-pressed="false">⛶</button>
+      <button id="shareView" class="map-action" type="button" title="分享目前地圖視角" aria-label="分享目前地圖視角">↗</button>
     </div>
 
     <!-- 雷達裝飾 -->

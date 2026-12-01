@@ -380,6 +380,22 @@ body::after{
 .list-more{ width:100%; min-height:36px; margin-top:5px; color:var(--cyan); }
 .list-more[hidden]{ display:none; }
 .list-more:hover{ border-color:var(--cyan); background:rgba(55,229,214,.08); }
+.data-note{ margin:6px 0 0; color:var(--muted); font-size:9px; line-height:1.5; }
+.data-note a{ color:var(--cyan-dim); text-decoration:underline; text-underline-offset:2px; }
+.quake-tools{ align-items:center; margin-top:7px; }
+.quake-tools select{
+  flex:1 1 auto; min-width:0; min-height:36px; padding:0 8px;
+  color:var(--cyan); background:rgba(0,0,0,.42); border:1px solid var(--line-soft);
+  font:11px var(--font-ui); border-radius:0;
+}
+.quake-tools select:focus-visible{ outline:2px solid var(--cyan); outline-offset:2px; }
+.quake-tools .mini-action{ min-height:36px; }
+.event-list{ max-height:160px; margin-top:7px; }
+.event-list .item{ cursor:pointer; }
+.event-list .quake-mag{ color:var(--gold); font:600 12px var(--font-mono); }
+.event-list .quake-place{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.event-list .quake-meta{ color:var(--muted); font:9px var(--font-mono); }
+.event-list .empty-state{ padding:7px 8px; color:var(--muted); font-size:10px; }
 
 /* 系統日誌 */
 .log{

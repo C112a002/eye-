@@ -15,6 +15,10 @@ https://solov-sky-eye.pages.dev/
 - 手動刷新 CCTV 資料；切換或關閉影像時停止舊串流，降低手機背景流量
 - 地圖快速回到台灣全景、使用裝置定位，以及切換全螢幕
 - 手機版安全區友善的底部抽屜、較大的觸控按鈕，並適配窄螢幕與橫向畫面
+- 參考 [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) 的分層資料探索概念，新增 USGS 全球地震圖層、地震規模篩選與事件清單
+- 中心天氣快照：地圖中心移動後查詢 Open-Meteo 氣溫、體感、濕度與風況；中心小幅移動時節流，並提供手動更新
+- 分享目前地圖中心、縮放、衛星／混合模式與地震圖層狀態，可透過系統分享或複製連結
+- 公開資訊可能延遲或不完整；天氣快照不是氣象警報，地震與天氣資料只供參考，不適合緊急應變或導航
 
 ## 使用
 
@@ -25,6 +29,8 @@ https://solov-sky-eye.pages.dev/
 5. TDX 憑證以 Cloudflare Pages Production Secrets `TDX_CLIENT_ID` 和 `TDX_CLIENT_SECRET` 儲存。
 6. `/api/cctv` Pages Function 以 OAuth 2.0 Client Credentials 取得 TDX CCTV 資料；前端不接觸憑證或 Access Token。
 7. 自訂監視器清單可將 `CONFIG.cctv.provider` 改為 `CUSTOM` 並設定 API URL。
+8. 地震資料來自 USGS GeoJSON M2.5+ 過去 24 小時 feed；資料由 USGS 提供並約每分鐘更新。
+9. 中心天氣由 [Open-Meteo Forecast API](https://open-meteo.com/en/docs) 提供，使用目前地圖中心座標；移動地圖後以節流方式查詢，也可手動刷新。
 
 ## 檔案結構
 
