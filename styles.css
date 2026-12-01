@@ -364,6 +364,11 @@ body::after{
 .mini-action:hover, .mini-action.active, .camera-star.is-favorite{ color:var(--gold); border-color:var(--line); background:rgba(227,187,99,.1); }
 .mini-action:disabled{ opacity:.5; cursor:wait; }
 .camera-results{ min-height:15px; margin:0 0 4px; color:var(--muted); font:9px var(--font-mono); letter-spacing:.04em; }
+.windy-tools{ align-items:center; margin-top:7px; }
+.windy-status{ min-width:0; color:var(--muted); font:9px var(--font-mono); line-height:1.4; letter-spacing:.02em; }
+.windy-status.live{ color:var(--cyan); }
+.windy-status.warn{ color:var(--gold); }
+.windy-attribution{ margin-top:4px; }
 .camera-item{ min-height:48px; }
 .camera-item .code{ overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .camera-select{
@@ -702,6 +707,9 @@ body.map-fullscreen #topbar, body.map-fullscreen #sidepanel{ visibility:hidden; 
 #cctv .screen video, #cctv .screen img{
   width:100%; height:100%; object-fit:cover; display:block;
 }
+#cctv .screen .windy-image-link{ position:absolute; inset:0; display:grid; place-items:center; }
+#cctv .screen .windy-image-link img{ width:auto; height:auto; max-width:100%; max-height:100%; object-fit:contain; }
+#cctv .screen .windy-image-link:focus-visible{ outline:2px solid var(--cyan); outline-offset:-3px; }
 #cctv .nosignal{
   position:absolute; inset:0;
   display:flex; flex-direction:column;

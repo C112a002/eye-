@@ -158,6 +158,12 @@
         <button id="favoritesToggle" class="mini-action favorite-filter" type="button" aria-pressed="false" title="只顯示收藏的監視器">☆ <span>收藏</span></button>
       </div>
       <div id="cameraResults" class="camera-results" aria-live="polite"></div>
+      <div class="camera-searchbar windy-tools" aria-label="Windy 網路攝影機圖層控制">
+        <button id="windyToggle" class="mini-action active" type="button" aria-pressed="true" title="切換 Windy 網路攝影機地圖圖層">Windy 開啟</button>
+        <button id="refreshWindy" class="mini-action" type="button" title="重新載入 Windy 攝影機" aria-label="重新載入 Windy 攝影機">↻</button>
+        <span id="windyStatus" class="windy-status" role="status" aria-live="polite">縮放至 ZOOM 8 顯示 Windy 攝影機</span>
+      </div>
+      <p class="data-note windy-attribution">Webcams provided by <a href="https://www.windy.com/" target="_blank" rel="noopener noreferrer">Windy.com</a> — <a href="https://www.windy.com/webcams/add" target="_blank" rel="noopener noreferrer">新增攝影機</a>。點選標記查看快照；圖片連至 Windy 攝影機頁面。</p>
       <div class="list" id="cameraList"></div>
       <button id="cameraLoadMore" class="list-more" type="button" hidden>載入更多監視器</button>
     </section>
@@ -268,7 +274,7 @@
       </div>
       <div class="foot">
         <span>來源 <b id="cctvSource">待串接</b></span>
-        <span>解析度 <b>1920×1080</b></span>
+        <span>影像 <b id="cctvResolution">1920×1080</b></span>
       </div>
     </div>
   </section>

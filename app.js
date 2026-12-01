@@ -86,8 +86,21 @@ let infoWindow = null;          // 共用的資訊視窗
 let aircraft = [];              // 飛機資料
 let aircraftMarkers = new Map(); // id → Marker
 let cameraMarkers = new Map();  // 僅保存當前視窗內的 CCTV Marker
+let windyMarkers = new Map();   // Windy 攝影機獨立圖層，不與 TDX 節點混用
+let windyCameraRecords = [];
+let windyVisible = true;
+let windyRequestController = null;
+let windyRequestId = 0;
+let windyRefreshTimer = 0;
+let windyLastQueryKey = '';
+let windyLastFetchAt = 0;
+let windyLastRequestAt = 0;
+let selectedWindyCameraId = null;
 const CAMERA_MARKER_MIN_ZOOM = 10;
 const MAX_VISIBLE_CAMERA_MARKERS = 250;
+const WINDY_MARKER_MIN_ZOOM = 8;
+const MAX_VISIBLE_WINDY_MARKERS = 250;
+const WINDY_REGION = { north: 26.5, south: 21.5, east: 123.5, west: 117.5 };
 const CAMERA_LIST_PAGE_SIZE = 80;
 const CAMERA_FAVORITES_KEY = 'solov-camera-favorites-v1';
 let cameraListLimit = CAMERA_LIST_PAGE_SIZE;
@@ -252,7 +265,9 @@ function updateClock(){
   $('clockTime').textContent = now.toLocaleTimeString('zh-TW', { hour12:false, timeZone:'Asia/Taipei' });
   $('clockDate').textContent = now.toLocaleDateString('zh-TW', { timeZone:'Asia/Taipei' })
                                   .replace(/\//g, ' / ');
-  $('cctvTime').textContent = now.toLocaleTimeString('zh-TW', { hour12:false, timeZone:'Asia/Taipei' });
+  if (!$('cctv').classList.contains('windy-feed')) {
+    $('cctvTime').textContent = now.toLocaleTimeString('zh-TW', { hour12:false, timeZone:'Asia/Taipei' });
+  }
 }
 setInterval(updateClock, 1000);
 updateClock();
@@ -331,6 +346,7 @@ function initMap(){
   map.addListener('idle', () => {
     syncView();
     updateCameraMarkers();
+    scheduleWindyCameras();
     syncEarthquakeMarkers();
     syncSatelliteTracking();
     scheduleCenterWeather();
@@ -1092,6 +1108,227 @@ function updateCameraMarkers(){
   });
 }
 
+/* ============================================================
+   Windy.com Webcams v3 圖層（由 Pages Function 代理，金鑰只留在伺服器）
+   ============================================================ */
+function setWindyStatus(message, state = ''){
+  const status = $('windyStatus');
+  status.textContent = message;
+  status.classList.toggle('live', state === 'live');
+  status.classList.toggle('warn', state === 'warn');
+}
+
+function syncWindyToggle(){
+  const button = $('windyToggle');
+  button.textContent = windyVisible ? 'Windy 開啟' : 'Windy 關閉';
+  button.setAttribute('aria-pressed', String(windyVisible));
+  button.classList.toggle('active', windyVisible);
+}
+
+function getWindyViewport(){
+  if (!map) return null;
+  const bounds = map.getBounds();
+  if (!bounds) return null;
+  const northEast = bounds.getNorthEast();
+  const southWest = bounds.getSouthWest();
+  const viewport = {
+    north: Math.min(northEast.lat(), WINDY_REGION.north),
+    south: Math.max(southWest.lat(), WINDY_REGION.south),
+    east: Math.min(northEast.lng(), WINDY_REGION.east),
+    west: Math.max(southWest.lng(), WINDY_REGION.west)
+  };
+  return viewport.north > viewport.south && viewport.east > viewport.west ? viewport : null;
+}
+
+function getWindyClusterZoom(bounds){
+  const latSpan = bounds.north - bounds.south;
+  const lngSpan = bounds.east - bounds.west;
+  for (let zoom = 4; zoom >= 0; zoom--){
+    if (latSpan <= 22.5 / (2 ** (4 - zoom)) && lngSpan <= 45 / (2 ** (4 - zoom))) return zoom;
+  }
+  return 0;
+}
+
+function hideWindyMarkers(){
+  windyMarkers.forEach(marker => marker.setMap(null));
+}
+
+function cancelWindyRequest(){
+  if (!windyRequestController) return;
+  windyRequestController.abort();
+  windyRequestController = null;
+  windyRequestId++;
+  $('refreshWindy').removeAttribute('aria-busy');
+}
+
+function updateWindyMarkers(){
+  if (!map || !windyVisible || map.getZoom() < WINDY_MARKER_MIN_ZOOM){
+    hideWindyMarkers();
+    return;
+  }
+  const bounds = map.getBounds();
+  if (!bounds) return;
+  const center = map.getCenter();
+  const visible = windyCameraRecords.filter(camera => bounds.contains({lat:camera.lat,lng:camera.lng}));
+  if (visible.length > MAX_VISIBLE_WINDY_MARKERS){
+    visible.sort((a,b) => {
+      const da = (a.lat-center.lat()) ** 2 + ((a.lng-center.lng()) * Math.cos(center.lat()*Math.PI/180)) ** 2;
+      const db = (b.lat-center.lat()) ** 2 + ((b.lng-center.lng()) * Math.cos(center.lat()*Math.PI/180)) ** 2;
+      return da-db;
+    });
+    visible.length = MAX_VISIBLE_WINDY_MARKERS;
+  }
+  const ids = new Set(visible.map(camera => camera.id));
+  windyMarkers.forEach((marker,id) => {
+    if (!ids.has(id)){ marker.setMap(null); windyMarkers.delete(id); }
+  });
+  visible.forEach(camera => {
+    const clustered = camera.clusterSize > 1;
+    const icon = {
+      path: google.maps.SymbolPath.CIRCLE,
+      scale: clustered ? 11 : 7,
+      fillColor: clustered ? '#e3bb63' : '#ff9566',
+      fillOpacity: .96,
+      strokeColor: '#071117',
+      strokeWeight: 2
+    };
+    const label = clustered ? {text:String(Math.min(camera.clusterSize,999)),color:'#061014',fontSize:'9px',fontWeight:'700'} : null;
+    const existing = windyMarkers.get(camera.id);
+    if (existing){
+      existing.setMap(map);
+      existing.setPosition({lat:camera.lat,lng:camera.lng});
+      existing.setIcon(icon);
+      existing.setLabel(label);
+      existing.setTitle(clustered ? `${camera.clusterSize} 台 Windy.com 攝影機群集` : `Windy.com · ${camera.title}`);
+      existing.windyCamera = camera;
+      return;
+    }
+    const marker = new google.maps.Marker({
+      map,
+      position:{lat:camera.lat,lng:camera.lng},
+      icon,
+      label,
+      title:clustered ? `${camera.clusterSize} 台 Windy.com 攝影機群集` : `Windy.com · ${camera.title}`,
+      zIndex:clustered ? 75 : 60,
+      optimized:true
+    });
+    marker.windyCamera = camera;
+    marker.addListener('click', () => {
+      const item = marker.windyCamera;
+      if (item.clusterSize > 1 && map.getZoom() < CONFIG.map.maxZoom){
+        map.panTo({lat:item.lat,lng:item.lng});
+        map.setZoom(Math.min(CONFIG.map.maxZoom,Math.max(map.getZoom()+2,WINDY_MARKER_MIN_ZOOM+2)));
+        return;
+      }
+      openWindyCamera(item);
+    });
+    windyMarkers.set(camera.id,marker);
+  });
+}
+
+function scheduleWindyCameras(forceRefresh = false){
+  clearTimeout(windyRefreshTimer);
+  if (!map) return;
+  syncWindyToggle();
+  if (!windyVisible){
+    cancelWindyRequest();
+    hideWindyMarkers();
+    setWindyStatus('Windy 攝影機圖層已關閉');
+    return;
+  }
+  if (map.getZoom() < WINDY_MARKER_MIN_ZOOM){
+    cancelWindyRequest();
+    hideWindyMarkers();
+    setWindyStatus(`放大至 ZOOM ${WINDY_MARKER_MIN_ZOOM} 以上載入 Windy 攝影機`, 'warn');
+    return;
+  }
+  const bounds = getWindyViewport();
+  if (!bounds){
+    cancelWindyRequest();
+    hideWindyMarkers();
+    setWindyStatus('目前視野未涵蓋台灣 Windy 攝影機範圍');
+    return;
+  }
+  const round = value => (Math.round(value*100)/100).toFixed(2);
+  const params = new URLSearchParams({
+    north:round(bounds.north), south:round(bounds.south),
+    east:round(bounds.east), west:round(bounds.west),
+    zoom:String(getWindyClusterZoom(bounds))
+  });
+  const queryKey = params.toString();
+  if (!forceRefresh && queryKey === windyLastQueryKey && Date.now()-windyLastFetchAt < 180000){
+    updateWindyMarkers();
+    setWindyStatus(`${windyCameraRecords.length} 個 Windy 攝影機標記 · 快取`, 'live');
+    return;
+  }
+  const requestDelay = Math.max(350,3000-(Date.now()-windyLastRequestAt));
+  setWindyStatus(requestDelay > 350 ? 'Windy 查詢節流中…' : '正在查詢 Windy 攝影機…');
+  windyRefreshTimer = setTimeout(() => fetchWindyCameras(params,queryKey),requestDelay);
+}
+
+async function fetchWindyCameras(params,queryKey){
+  windyRequestController?.abort();
+  const controller = new AbortController();
+  windyRequestController = controller;
+  const requestId = ++windyRequestId;
+  const timeout = setTimeout(() => controller.abort(),15000);
+  const refreshButton = $('refreshWindy');
+  windyLastRequestAt = Date.now();
+  refreshButton.setAttribute('aria-busy','true');
+  try {
+    const response = await fetch(`/api/windy-webcams?${params.toString()}`,{cache:'no-store',signal:controller.signal});
+    if (!response.ok) throw new Error(`Windy proxy HTTP ${response.status}`);
+    const payload = await response.json();
+    if (requestId !== windyRequestId) return;
+    if (!Array.isArray(payload.cameras)) throw new Error('Invalid Windy camera response');
+    windyCameraRecords = payload.cameras.map(camera => {
+      const lat = Number(camera?.lat), lng = Number(camera?.lng);
+      if (!camera || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180) return null;
+      return {
+        id:String(camera.id || camera.webcamId || '').slice(0,128),
+        webcamId:String(camera.webcamId || '').slice(0,128),
+        title:String(camera.title || 'Windy Webcam').slice(0,200),
+        lat,lng,
+        clusterSize:Math.max(1,Number(camera.clusterSize)||1),
+        imageUrl:typeof camera.imageUrl === 'string' ? camera.imageUrl : '',
+        detailUrl:typeof camera.detailUrl === 'string' ? camera.detailUrl : '',
+        lastUpdatedOn:typeof camera.lastUpdatedOn === 'string' ? camera.lastUpdatedOn : ''
+      };
+    }).filter(camera => camera && camera.id);
+    windyLastQueryKey = queryKey;
+    windyLastFetchAt = Date.now();
+    updateWindyMarkers();
+    setWindyStatus(windyCameraRecords.length
+      ? `${windyCameraRecords.length} 個 Windy 攝影機標記`
+      : '目前視野未找到 Windy 攝影機', windyCameraRecords.length ? 'live' : '');
+  } catch (error){
+    if (requestId !== windyRequestId || error.name === 'AbortError' && windyRequestController !== controller) return;
+    setWindyStatus(windyCameraRecords.length
+      ? `更新失敗，保留 ${windyCameraRecords.length} 個舊標記`
+      : 'Windy 資料暫不可用；請稍後重試', 'warn');
+    addLog('Windy 攝影機資料暫時無法更新', 'warn');
+  } finally {
+    clearTimeout(timeout);
+    if (requestId === windyRequestId){
+      windyRequestController = null;
+      refreshButton.removeAttribute('aria-busy');
+    }
+  }
+}
+
+function toggleWindyLayer(){
+  windyVisible = !windyVisible;
+  syncWindyToggle();
+  if (!windyVisible){
+    cancelWindyRequest();
+    hideWindyMarkers();
+    setWindyStatus('Windy 攝影機圖層已關閉');
+  } else {
+    scheduleWindyCameras(true);
+  }
+  addLog(windyVisible ? 'Windy 攝影機圖層已開啟' : 'Windy 攝影機圖層已關閉');
+}
+
 const EARTHQUAKE_FEEDS = {
   '2.5': 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson',
   '4.5': 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson',
@@ -1361,6 +1598,11 @@ function openCctv(cam){
   $('cctvCamId').textContent = cam.id;
   $('cctvCoord').textContent = `${cam.lat.toFixed(4)}, ${cam.lng.toFixed(4)}`;
   $('cctvSource').textContent = CONFIG.cctv.provider === 'STATIC' ? '待串接' : CONFIG.cctv.provider;
+  $('cctvResolution').textContent = '1920×1080';
+  $('cctv').classList.remove('windy-feed');
+  const rec = document.querySelector('#cctv .rec');
+  if (rec) rec.innerHTML = '<i></i>REC';
+  selectedWindyCameraId = null;
   $('cctv').classList.add('show');
   document.body.classList.add('camera-open');
   if (window.matchMedia('(max-width: 900px)').matches) $('cctvClose').focus();
@@ -1402,6 +1644,61 @@ function openCctv(cam){
   }
 }
 
+function openWindyCamera(camera){
+  if (!camera) return;
+  selectedWindyCameraId = camera.id;
+  selectedCameraId = null;
+  $('cctvTitle').textContent = `WINDY // ${camera.title}`;
+  $('cctvCamId').textContent = `WINDY-${camera.webcamId || camera.id}`;
+  $('cctvCoord').textContent = `${camera.lat.toFixed(4)}, ${camera.lng.toFixed(4)}`;
+  $('cctvSource').textContent = 'Windy.com';
+  $('cctvResolution').textContent = '攝影機快照';
+  $('cctv').classList.add('windy-feed','show');
+  document.body.classList.add('camera-open');
+  if (window.matchMedia('(max-width: 900px)').matches) $('cctvClose').focus();
+  const updated = Date.parse(camera.lastUpdatedOn || '');
+  $('cctvTime').textContent = Number.isFinite(updated)
+    ? `IMG ${new Date(updated).toLocaleTimeString('zh-TW',{hour12:false,timeZone:'Asia/Taipei'})}`
+    : 'SNAPSHOT';
+  const screen = document.querySelector('#cctv .screen');
+  stopCctvStream();
+  const rec = document.querySelector('#cctv .rec');
+  if (rec) rec.innerHTML = '<i></i>SNAPSHOT';
+  setCctvStatus('正在載入 Windy 攝影機快照…',true);
+
+  let detailUrl = '';
+  let imageUrl = '';
+  try {
+    const detail = new URL(camera.detailUrl);
+    if (detail.protocol === 'https:' && (detail.hostname === 'windy.com' || detail.hostname.endsWith('.windy.com'))) detailUrl = detail.href;
+    const image = new URL(camera.imageUrl);
+    if (image.protocol === 'https:') imageUrl = image.href;
+  } catch (_) { /* Ignore invalid or non-HTTPS provider URLs. */ }
+  if (!detailUrl || !imageUrl){
+    setCctvStatus('此攝影機暫無可連結快照；請稍後再試',false);
+    return;
+  }
+  const link = document.createElement('a');
+  link.className = 'windy-image-link';
+  link.href = detailUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.setAttribute('aria-label',`開啟 Windy.com 攝影機詳情：${camera.title}`);
+  const image = document.createElement('img');
+  image.src = imageUrl;
+  image.alt = `${camera.title} · Windy.com 攝影機快照`;
+  image.onload = () => {
+    if (selectedWindyCameraId !== camera.id || !$('cctv').classList.contains('show')) return;
+    $('cctvNoSignal').style.display = 'none';
+  };
+  image.onerror = () => {
+    if (selectedWindyCameraId === camera.id) setCctvStatus('Windy 快照載入失敗；點選畫面可開啟攝影機頁',false);
+  };
+  link.appendChild(image);
+  screen.prepend(link);
+  addLog(`開啟 Windy 攝影機快照：${camera.title}`,'ok');
+}
+
 function setCctvStatus(message, loading){
   const status = $('cctvNoSignal');
   status.querySelector('.big').textContent = loading ? 'CONNECTING' : 'NO SIGNAL';
@@ -1416,6 +1713,7 @@ function stopCctvStream(){
     video.load();
     video.remove();
   });
+  document.querySelectorAll('#cctv .screen a.windy-image-link').forEach(link => link.remove());
   document.querySelectorAll('#cctv .screen img').forEach(image => image.remove());
 }
 
@@ -1425,6 +1723,8 @@ function closeCctv(){
   document.body.classList.remove('camera-open');
   stopCctvStream();
   selectedCameraId = null;
+  selectedWindyCameraId = null;
+  $('cctv').classList.remove('windy-feed');
   document.querySelectorAll('#cameraList .item').forEach(el => el.classList.remove('active'));
   if (restoreFocus){
     const target = window.matchMedia('(max-width: 900px)').matches ? $('panelToggle') : $('homeMap');
@@ -1729,6 +2029,8 @@ $('refreshCameras').onclick = async () => {
     cameraRefreshInProgress = false;
   }
 };
+$('windyToggle').onclick = toggleWindyLayer;
+$('refreshWindy').onclick = () => scheduleWindyCameras(true);
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   if ($('cctv').classList.contains('show')) closeCctv();
