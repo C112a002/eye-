@@ -1291,6 +1291,7 @@ async function fetchWindyCameras(params,queryKey){
         lat,lng,
         clusterSize:Math.max(1,Number(camera.clusterSize)||1),
         imageUrl:typeof camera.imageUrl === 'string' ? camera.imageUrl : '',
+        playerUrl:typeof camera.playerUrl === 'string' ? camera.playerUrl : '',
         detailUrl:typeof camera.detailUrl === 'string' ? camera.detailUrl : '',
         lastUpdatedOn:typeof camera.lastUpdatedOn === 'string' ? camera.lastUpdatedOn : ''
       };
@@ -1666,14 +1667,36 @@ function openWindyCamera(camera){
   if (rec) rec.innerHTML = '<i></i>SNAPSHOT';
   setCctvStatus('正在載入 Windy 攝影機快照…',true);
 
-  let detailUrl = '';
-  let imageUrl = '';
-  try {
-    const detail = new URL(camera.detailUrl);
-    if (detail.protocol === 'https:' && (detail.hostname === 'windy.com' || detail.hostname.endsWith('.windy.com'))) detailUrl = detail.href;
-    const image = new URL(camera.imageUrl);
-    if (image.protocol === 'https:') imageUrl = image.href;
-  } catch (_) { /* Ignore invalid or non-HTTPS provider URLs. */ }
+  const safeUrl = (value, windyOnly = false) => {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:') return '';
+      if (windyOnly && url.hostname !== 'windy.com' && !url.hostname.endsWith('.windy.com')) return '';
+      return url.href;
+    } catch (_) { return ''; }
+  };
+  const detailUrl = safeUrl(camera.detailUrl,true);
+  const imageUrl = safeUrl(camera.imageUrl);
+  const playerUrl = safeUrl(camera.playerUrl,true);
+  if (playerUrl){
+    $('cctvResolution').textContent = 'Windy 播放器';
+    $('cctvTime').textContent = 'WINDY PLAYER';
+    if (rec) rec.innerHTML = '<i></i>WINDY PLAYER';
+    setCctvStatus('正在載入 Windy 播放器…',true);
+    const frame = document.createElement('iframe');
+    frame.className = 'windy-player';
+    frame.src = playerUrl;
+    frame.title = `Windy.com 攝影機播放器：${camera.title}`;
+    frame.allow = 'autoplay; fullscreen; picture-in-picture';
+    frame.allowFullscreen = true;
+    frame.addEventListener('load',() => {
+      if (selectedWindyCameraId !== camera.id || !$('cctv').classList.contains('show')) return;
+      $('cctvNoSignal').style.display = 'none';
+    },{once:true});
+    screen.prepend(frame);
+    addLog(`開啟 Windy.com 播放器：${camera.title}`,'ok');
+    return;
+  }
   if (!detailUrl || !imageUrl){
     setCctvStatus('此攝影機暫無可連結快照；請稍後再試',false);
     return;
@@ -1714,6 +1737,7 @@ function stopCctvStream(){
     video.remove();
   });
   document.querySelectorAll('#cctv .screen a.windy-image-link').forEach(link => link.remove());
+  document.querySelectorAll('#cctv .screen iframe.windy-player').forEach(frame => frame.remove());
   document.querySelectorAll('#cctv .screen img').forEach(image => image.remove());
 }
 

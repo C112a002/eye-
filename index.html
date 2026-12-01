@@ -163,7 +163,7 @@
         <button id="refreshWindy" class="mini-action" type="button" title="重新載入 Windy 攝影機" aria-label="重新載入 Windy 攝影機">↻</button>
         <span id="windyStatus" class="windy-status" role="status" aria-live="polite">縮放至 ZOOM 8 顯示 Windy 攝影機</span>
       </div>
-      <p class="data-note windy-attribution">Webcams provided by <a href="https://www.windy.com/" target="_blank" rel="noopener noreferrer">Windy.com</a> — <a href="https://www.windy.com/webcams/add" target="_blank" rel="noopener noreferrer">新增攝影機</a>。點選標記查看快照；圖片連至 Windy 攝影機頁面。</p>
+      <p class="data-note windy-attribution">Webcams provided by <a href="https://www.windy.com/" target="_blank" rel="noopener noreferrer">Windy.com</a> — <a href="https://www.windy.com/webcams/add" target="_blank" rel="noopener noreferrer">新增攝影機</a>。點選標記優先開啟 Windy 播放器；沒有播放器時顯示原尺寸快照。</p>
       <div class="list" id="cameraList"></div>
       <button id="cameraLoadMore" class="list-more" type="button" hidden>載入更多監視器</button>
     </section>
@@ -256,7 +256,7 @@
         <button class="x" id="cctvClose" type="button" title="關閉" aria-label="關閉監視器視窗">×</button>
       </div>
       <div class="screen">
-        <!-- 有串流時，JS 會把 <video>/<img> 插入此處 -->
+        <!-- 有串流、Windy 播放器或快照時，JS 會把對應媒體插入此處 -->
         <div class="nosignal" id="cctvNoSignal" role="status" aria-live="polite">
           <span class="big">NO SIGNAL</span>
           <span class="small">串流尚未串接 · 等待 API</span>

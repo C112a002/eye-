@@ -3,6 +3,7 @@
 const SOURCE_URL = "https://api.windy.com/webcams/api/v3/map/clusters";
 const REGION = { north: 26.5, south: 21.5, east: 123.5, west: 117.5 };
 const CACHE_TTL_SECONDS = 240;
+const CACHE_VERSION = 3;
 const FAILURE_TTL_SECONDS = 60;
 const MAX_CAMERAS = 500;
 
@@ -34,6 +35,30 @@ function httpsUrl(value, windyOnly = false) {
   } catch (_) { return ""; }
 }
 
+function bestCurrentImage(camera) {
+  const current = camera?.images?.current;
+  if (!current || typeof current !== "object") return { url: "" };
+  const sizes = camera?.images?.sizes || {};
+  const candidates = Object.entries(current).map(([name, value]) => {
+    const width = Number(sizes?.[name]?.width) || 0;
+    const height = Number(sizes?.[name]?.height) || 0;
+    return { name, url: httpsUrl(value), area: width > 0 && height > 0 ? width * height : 0 };
+  }).filter(image => image.url);
+  const largest = candidates.filter(image => image.area > 0).sort((a, b) => b.area - a.area)[0];
+  return largest || candidates.find(image => image.name === "icon") || candidates[0] || { url: "" };
+}
+
+function webcamPlayerUrl(camera) {
+  for (const candidate of [camera?.player?.live, camera?.player?.day]) {
+    const value = typeof candidate === "string"
+      ? candidate
+      : candidate?.available !== false ? candidate?.embed : "";
+    const url = httpsUrl(value, true);
+    if (url) return url;
+  }
+  return "";
+}
+
 function normalizeWebcams(records) {
   if (!Array.isArray(records)) return null;
   return records.slice(0, MAX_CAMERAS).map((camera, index) => {
@@ -43,6 +68,7 @@ function normalizeWebcams(records) {
     const title = String(camera.title || `Windy Webcam ${index + 1}`).trim().slice(0, 200);
     const webcamId = String(camera.webcamId ?? `cluster-${index + 1}`).slice(0, 128);
     const clusterSize = Math.max(1, Math.min(100000, Number(camera.clusterSize) || 1));
+    const currentImage = bestCurrentImage(camera);
     return {
       id: `WINDY-${webcamId}`,
       webcamId,
@@ -51,7 +77,8 @@ function normalizeWebcams(records) {
       lng,
       clusterSize,
       lastUpdatedOn: String(camera.lastUpdatedOn || "").slice(0, 40),
-      imageUrl: httpsUrl(camera.images?.current?.icon),
+      imageUrl: currentImage.url,
+      playerUrl: webcamPlayerUrl(camera),
       detailUrl: httpsUrl(camera.urls?.detail, true)
     };
   }).filter(Boolean);
@@ -111,11 +138,12 @@ export async function onRequestGet({ request, env, waitUntil }) {
     southLat: rounded(south),
     westLon: rounded(west),
     zoom: String(zoom),
-    include: "images,location,urls",
+    include: "images,location,player,urls",
     lang: "zh"
   });
-  const cacheKey = new Request(new URL(`/api/windy-webcams?${q.toString()}`, request.url), { method: "GET" });
-  const negativeKey = new Request(new URL(`/api/windy-webcams?${q.toString()}&__solov_error=1`, request.url), { method: "GET" });
+  const cacheQuery = `v=${CACHE_VERSION}&${q.toString()}`;
+  const cacheKey = new Request(new URL(`/api/windy-webcams?${cacheQuery}`, request.url), { method: "GET" });
+  const negativeKey = new Request(new URL(`/api/windy-webcams?${cacheQuery}&__solov_error=1`, request.url), { method: "GET" });
   let edgeCache = null;
   try {
     edgeCache = caches.default;

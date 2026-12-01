@@ -29,8 +29,8 @@ https://solov-sky-eye.pages.dev/
 3. 需要真實航班時，把 `CONFIG.aircraft.provider` 改為 `OPENSKY` 或 `ADSBX` 並設定相應憑證。
 4. TDX 憑證以 Cloudflare Pages Production Secrets `TDX_CLIENT_ID` 和 `TDX_CLIENT_SECRET` 儲存；`/api/cctv` Pages Function 在伺服器端取得 TDX CCTV 資料，前端不接觸憑證或 Access Token。
 5. Windy API 金鑰以 Cloudflare Pages Production Secret `WINDY_API_KEY` 儲存。`/api/windy-webcams` Pages Function 只代理台灣地區的 v3 地圖群集請求，使用 `X-WINDY-API-KEY` 標頭，並將成功結果短暫快取於 Cloudflare Edge；瀏覽器不會取得 API Key。
-6. Windy 攝影機圖層在地圖 ZOOM 8 以上依可視範圍載入。免費方案的影像 URL 具短效性，因此只短暫快取 API 回應；影像顯示為快照，影像連結會開啟 Windy 提供的攝影機詳情頁。
-7. Windy API 使用遵守 [官方 Webcams API 條款](https://api.windy.com/webcams/terms)：只使用 API 回傳的圖片 URL、不拉伸圖片、每張圖片連到攝影機詳情頁，並在介面標示 Windy 來源。API v3 端點和回應欄位參考 [官方遷移文件](https://api.windy.com/webcams/version-transfer) 及 [API 文件](https://api.windy.com/webcams/docs)；方案限制參考 [官方定價頁](https://api.windy.com/webcams/pricing)。
+6. Windy 攝影機圖層在地圖 ZOOM 8 以上依可視範圍載入。點選標記時優先嵌入 API 提供的 Windy 播放器；無播放器時才顯示快照。快照只採用 API 回傳的可用尺寸並保持原尺寸或縮小，不放大；影像 URL 與玩家連結具短效性，因此只短暫快取 API 回應。
+7. Windy API 使用遵守 [官方 Webcams API 條款](https://api.windy.com/webcams/terms)：只使用 API 回傳的圖片 URL、不拉伸圖片、每張快照連到 Windy 攝影機詳情頁，並在介面標示 Windy 來源。API v3 端點、玩家欄位和回應欄位參考 [官方遷移文件](https://api.windy.com/webcams/version-transfer) 及 [API 文件](https://api.windy.com/webcams/docs)；免費方案影像尺寸有限，但播放器尺寸不限，方案資訊參考 [官方定價頁](https://api.windy.com/webcams/pricing)。
 8. 自訂監視器清單可將 `CONFIG.cctv.provider` 改為 `CUSTOM` 並設定 API URL。
 9. 地震資料來自 USGS GeoJSON M2.5+ 過去 24 小時 feed；資料由 USGS 提供並約每分鐘更新。
 10. 中心天氣由 [Open-Meteo Forecast API](https://open-meteo.com/en/docs) 提供，使用目前地圖中心座標；移動地圖後以節流方式查詢，也可手動刷新。
